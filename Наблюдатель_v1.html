@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Я - Наблюдатель</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 20px; background: #fafafa; }
+  h1 { font-size: 22px; }
+  #pathInput { width: 45%; padding: 8px; }
+  button { padding: 8px 14px; cursor: pointer; }
+  #status { color: #666; margin: 10px 0; }
+
+  /* панель навигации с кнопкой «назад» */
+  #navPanel { display: none; margin: 10px 0; }
+  #backBtn { background: #e8eef7; border: 1px solid #b9c9e0; border-radius: 6px; }
+  #crumbs { color: #555; margin-left: 10px; font-size: 15px; }
+
+  /* список папок (ФИО и даты) */
+  #folderList { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+  .navItem { background: #fff; border: 1px solid #ccc; border-radius: 8px;
+             padding: 16px 22px; font-size: 17px; cursor: pointer;
+             box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .navItem:hover { border-color: #fc3f1d; background: #fff7f5; }
+
+  /* галерея */
+  #gallery { display: flex; flex-wrap: wrap; gap: 12px; }
+  .card { width: 160px; cursor: pointer; text-align: center; }
+  .card img { width: 160px; height: 120px; object-fit: cover;
+              border: 1px solid #ccc; border-radius: 6px; }
+  .card img:hover { border-color: #fc3f1d; }
+  .card .cap { font-size: 13px; color: #333; margin-top: 3px; }
+  .card .cap small { color: #888; display: block; }
+
+  /* просмотр: фото на весь экран */
+  #viewer { position: fixed; inset: 0; background: #000;
+            display: none; align-items: center; justify-content: center; }
+  #viewer img { width: 100vw; height: 100vh; object-fit: contain; }
+
+  .navBtn { position: fixed; top: 50%; transform: translateY(-50%);
+            background: rgba(255,255,255,.15); color: #fff; border: none;
+            font-size: 40px; padding: 10px 18px; cursor: pointer; border-radius: 8px;
+            z-index: 20; }
+  .navBtn:hover { background: rgba(255,255,255,.3); }
+  #prevBtn { left: 15px; }
+  #nextBtn { right: 15px; }
+
+  #counter { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+             color: #fff; font-size: 15px; z-index: 20;
+             background: rgba(0,0,0,.5); padding: 4px 14px; border-radius: 14px; }
+  #counter b { color: #ffd257; }
+
+  /* мини-карта в левом верхнем углу */
+  #mapBox { position: fixed; top: 12px; left: 12px; width: 180px; height: 180px;
+            border: 2px solid #fff; border-radius: 8px; overflow: hidden;
+            cursor: pointer; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  #mapBox iframe { width: 100%; height: 100%; border: 0; pointer-events: none; }
+  #mapLabel { position: absolute; top: 4px; left: 6px; color: #fff; font-size: 11px;
+              background: rgba(0,0,0,.55); padding: 2px 6px; border-radius: 6px;
+              text-shadow: 0 0 3px #000; }
+
+  /* развёрнутая карта */
+  #mapFull { position: fixed; inset: 0; background: rgba(0,0,0,.95);
+             display: none; z-index: 30; }
+  #mapFull iframe { width: 100%; height: 100%; border: 0; }
+  #mapClose { position: fixed; top: 12px; right: 18px; z-index: 32;
+              background: rgba(0,0,0,.7); color: #fff; border: 1px solid #fff;
+              font-size: 22px; line-height: 1; padding: 6px 14px;
+              border-radius: 8px; cursor: pointer; }
+  #mapClose:hover { background: rgba(0,0,0,.95); }
+</style>
+</head>
+<body>
+
+<h1>⚡ Архив</h1>
+<input type="hidden" id="pathInput" value="https://disk.yandex.ru/d/-rfEMU8zqrPyLQ">
+
+
+<div id="status">Загрузка…</div>
+
+<div id="navPanel">
+  <button id="backBtn" onclick="goBack()">← Назад</button>
+  <span id="crumbs"></span>
+</div>
+
+<div id="folderList"></div>
+<div id="gallery"></div>
+
+<div id="viewer">
+  <img id="fullImg" alt="Просмотр">
+  <button class="navBtn" id="prevBtn" onclick="step(-1)">‹</button>
+  <button class="navBtn" id="nextBtn" onclick="step(1)">›</button>
+  <div id="counter"></div>
+  <div id="mapBox" onclick="openMap()">
+    <iframe id="mapFrame" title="Карта снимка"></iframe>
+    <div id="mapLabel"></div>
+  </div>
+</div>
+
+<div id="mapFull">
+  <iframe id="mapFullFrame" title="Карта снимка — увеличенный вид"></iframe>
+  <button id="mapClose" onclick="closeMap()" title="Закрыть карту (Esc)">×</button>
+</div>
+
+<script>
+const API = 'https://cloud-api.yandex.net/v1/disk/public/resources';
+
+// порядок координат в имени файла:
+// 'lat-lon' — сначала широта (56.3347), потом долгота (43.8851) — Нижний Новгород
+const COORD_ORDER = 'lat-lon';
+
+let allPhotos = [];
+let currentIndex = 0;
+let screen = 'root';     // root | person | date
+let currentPerson = null;
+let currentDate = null;  // как на диске: 2026-12-19
+
+// дата на диске "2026-12-19" → на экране "19.12.2026"
+// если имя не похоже на дату, возвращаем как есть (подходит для папок с ФИО)
+function formatDate(name) {
+  const m = name.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) return name;
+  return `${m[3].padStart(2, '0')}.${m[2].padStart(2, '0')}.${m[1]}`;
+}
+
+function parseName(name) {
+  // имена вида "22-30-56.3347-43.8851" (чч-мм-широта-долгота)
+  // и старого вида "22-30-20-56.3347-43.8851" (с секундами)
+  const m = name.match(
+    /^(\d{1,2})-(\d{1,2})(?:-(\d{1,2}))?\s*[-–—]\s*(-?\d+(?:[.,]\d+)?)\s*[-–—]\s*(-?\d+(?:[.,]\d+)?)/
+  );
+  if (!m) return null;
+  const time = m[3] !== undefined ? `${m[1]}:${m[2]}:${m[3]}` : `${m[1]}:${m[2]}`;
+  let lat, lon;
+  if (COORD_ORDER === 'lat-lon') { lat = parseFloat(m[4].replace(',', '.')); lon = parseFloat(m[5].replace(',', '.')); }
+  else                           { lon = parseFloat(m[4].replace(',', '.')); lat = parseFloat(m[5].replace(',', '.')); }
+  return { time, lat, lon };
+}
+
+async function fetchFolder(url, path = '') {
+  const params = new URLSearchParams({ public_key: url, limit: '200', preview_size: 'M', preview_crop: 'true' });
+  if (path) params.set('path', path);
+  const resp = await fetch(`${API}?${params}`);
+  if (!resp.ok) {
+    let msg = '';
+    try { msg = (await resp.json()).message || ''; } catch (e) {}
+    throw new Error(`HTTP ${resp.status} ${msg}`);
+  }
+  return (await resp.json())._embedded.items || [];
+}
+
+function showFolders(items, subtitle) {
+  const list = document.getElementById('folderList');
+  const gallery = document.getElementById('gallery');
+  const status = document.getElementById('status');
+  gallery.innerHTML = '';
+  list.innerHTML = '';
+  document.getElementById('navPanel').style.display = 'block';
+  document.getElementById('backBtn').style.display = screen === 'root' ? 'none' : 'inline-block';
+  document.getElementById('crumbs').textContent =
+    (currentPerson ? currentPerson : '') +
+    (currentDate ? ' / ' + formatDate(currentDate) : '') +
+    (subtitle ? ' — ' + subtitle : '');
+
+  if (!items.length) {
+    status.textContent = 'Папок не найдено.';
+    return;
+  }
+  status.textContent = '';
+  items.forEach(item => {
+    const el = document.createElement('div');
+    el.className = 'navItem';
+    // на экране показываем дату в формате дд.мм.гггг
+    el.innerHTML = `📁 ${formatDate(item.name)}`;
+    el.onclick = () => openFolder(item);
+    list.appendChild(el);
+  });
+}
+
+// первый уровень: список ФИО
+async function loadRoot() {
+  const url = document.getElementById('pathInput').value.trim();
+  try {
+    const items = (await fetchFolder(url)).filter(i => i.type === 'dir');
+    screen = 'root'; currentPerson = null; currentDate = null;
+    showFolders(items, 'выберите ФИО сотрудника');
+  } catch (e) {
+    document.getElementById('status').textContent = 'Ошибка: ' + e.message;
+  }
+}
+
+// второй уровень: список дат выбранного ФИО
+async function openPerson(dir) {
+  const url = document.getElementById('pathInput').value.trim();
+  try {
+    currentPerson = dir.name; currentDate = null;
+    const items = (await fetchFolder(url, dir.path)).filter(i => i.type === 'dir');
+    screen = 'person';
+    showFolders(items, 'выберите дату');
+  } catch (e) {
+    document.getElementById('status').textContent = 'Ошибка: ' + e.message;
+  }
+}
+
+// третий уровень: фото выбранной даты
+async function openFolder(dir) {
+  if (screen === 'root') return openPerson(dir);
+
+  const url = document.getElementById('pathInput').value.trim();
+  try {
+    currentDate = dir.name;
+    const items = (await fetchFolder(url, dir.path)).filter(i => i.type === 'file');
+    const photos = items.filter(i => /\.(jpe?g|png|gif|webp)$/i.test(i.name));
+
+    const list = document.getElementById('folderList');
+    const gallery = document.getElementById('gallery');
+    list.innerHTML = '';
+    gallery.innerHTML = '';
+    document.getElementById('backBtn').style.display = 'inline-block';
+    document.getElementById('crumbs').textContent =
+      `${currentPerson} / ${formatDate(currentDate)}`;
+
+    allPhotos = [];
+    if (!photos.length) {
+      document.getElementById('status').textContent = 'В этой папке фотографий нет.';
+      return;
+    }
+    document.getElementById('status').textContent = `Фотографий: ${photos.length}`;
+
+    photos.forEach(item => {
+      item.info = parseName(item.name);
+      item.person = currentPerson;
+      item.date = currentDate;
+
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `<img src="${item.preview}" alt="${item.name}" title="${item.name}">
+        <div class="cap">${item.info ? item.info.time : item.name}
+        ${item.info ? `<small>шир. ${item.info.lat.toFixed(4)}, долг. ${item.info.lon.toFixed(4)}</small>` : ''}</div>`;
+      card.onclick = () => showPhoto(allPhotos.indexOf(item));
+      gallery.appendChild(card);
+      allPhotos.push(item);
+    });
+    screen = 'date';
+  } catch (e) {
+    document.getElementById('status').textContent = 'Ошибка: ' + e.message;
+  }
+}
+
+function goBack() {
+  if (screen === 'date') openPerson({ name: currentPerson, path: `/${currentPerson}` });
+  else loadRoot();
+}
+
+function mapUrl(lat, lon, z) {
+  return `https://yandex.ru/map-widget/v1/?l=map&ll=${lon}%2C${lat}&z=${z}&pt=${lon}%2C${lat}`;
+}
+
+function showPhoto(index) {
+  if (!allPhotos.length) return;
+  currentIndex = (index + allPhotos.length) % allPhotos.length;
+  const item = allPhotos[currentIndex];
+  document.getElementById('fullImg').src = item.file;
+
+  const coords = item.info
+    ? ` — шир. ${item.info.lat.toFixed(4)}, долг. ${item.info.lon.toFixed(4)}`
+    : '';
+  document.getElementById('counter').innerHTML =
+    `<b>${currentPerson} / ${formatDate(currentDate)} — ${currentIndex + 1} из ${allPhotos.length}</b>` +
+    (item.info ? ` — в ${item.info.time}` : '') + coords;
+
+  const mapBox = document.getElementById('mapBox');
+  if (item.info) {
+    document.getElementById('mapFrame').src = mapUrl(item.info.lat, item.info.lon, 15);
+    document.getElementById('mapLabel').textContent =
+      `${item.info.lat.toFixed(4)}, ${item.info.lon.toFixed(4)}`;
+    mapBox.style.display = 'block';
+  } else {
+    mapBox.style.display = 'none';
+  }
+
+  document.getElementById('viewer').style.display = 'flex';
+}
+
+function openMap() {
+  const item = allPhotos[currentIndex];
+  if (item && item.info) {
+    document.getElementById('mapFullFrame').src = mapUrl(item.info.lat, item.info.lon, 17);
+    document.getElementById('mapFull').style.display = 'block';
+  }
+}
+
+function closeMap() {
+  document.getElementById('mapFull').style.display = 'none';
+}
+
+function step(delta) {
+  closeMap();
+  showPhoto(currentIndex + delta);
+}
+
+function closeViewer() {
+  document.getElementById('viewer').style.display = 'none';
+  closeMap();
+}
+
+document.addEventListener('keydown', e => {
+  if (document.getElementById('mapFull').style.display === 'block') {
+    if (e.key === 'Escape') closeMap();
+    return;
+  }
+  const viewerOpen = document.getElementById('viewer').style.display === 'flex';
+  if (!viewerOpen) return;
+  if (e.key === 'ArrowLeft')  step(-1);
+  if (e.key === 'ArrowRight') step(1);
+  if (e.key === 'Escape')     closeViewer();
+});
+
+window.addEventListener('load', loadRoot);
+</script>
+
+</body>
+</html>
