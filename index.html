@@ -36,11 +36,15 @@
   .card img:hover { border-color: #fc3f1d; }
   .card .cap { font-size: 13px; color: #333; margin-top: 3px; }
   .card .cap small { color: #888; display: block; }
+  /* заглушка для видео без превью */
+  .vidPh { width: 160px; height: 120px; border: 1px solid #ccc; border-radius: 6px;
+           background: #222; color: #fff; font-size: 34px; line-height: 120px; }
 
   /* просмотр: фото на весь экран */
   #viewer { position: fixed; inset: 0; background: #000;
             display: none; align-items: center; justify-content: center; }
   #viewer img { width: 100vw; height: 100vh; object-fit: contain; }
+  #viewer video { width: 100vw; height: 100vh; object-fit: contain; display: none; }
 
   .navBtn { position: fixed; top: 50%; transform: translateY(-50%);
             background: rgba(255,255,255,.15); color: #fff; border: none;
@@ -93,6 +97,7 @@
 
 <div id="viewer">
   <img id="fullImg" alt="Просмотр">
+  <video id="fullVid" controls playsinline></video>
   <button id="closeBtn" onclick="closeViewer()" title="Закрыть (Esc)">×</button>
   <button class="navBtn" id="prevBtn" onclick="step(-1)">‹</button>
   <button class="navBtn" id="nextBtn" onclick="step(1)">›</button>
@@ -114,6 +119,9 @@ const API = 'https://cloud-api.yandex.net/v1/disk/public/resources';
 // порядок координат в имени файла:
 // 'lat-lon' — сначала широта (56.3347), потом долгота (43.8851) — Нижний Новгород
 const COORD_ORDER = 'lat-lon';
+
+const IMG_RE = /\.(jpe?g|png|gif|webp)$/i;
+const VID_RE = /\.(mp4|m4v|mov|webm)$/i;
 
 let allPhotos = [];
 let currentIndex = 0;
@@ -208,7 +216,7 @@ async function openPerson(dir) {
   }
 }
 
-// третий уровень: фото выбранной даты
+// третий уровень: фото и видео выбранной даты
 async function openFolder(dir) {
   if (screen === 'root') return openPerson(dir);
 
@@ -216,7 +224,7 @@ async function openFolder(dir) {
   try {
     currentDate = dir.name;
     const items = (await fetchFolder(url, dir.path)).filter(i => i.type === 'file');
-    const photos = items.filter(i => /\.(jpe?g|png|gif|webp)$/i.test(i.name));
+    const media = items.filter(i => IMG_RE.test(i.name) || VID_RE.test(i.name));
 
     const list = document.getElementById('folderList');
     const gallery = document.getElementById('gallery');
@@ -227,21 +235,26 @@ async function openFolder(dir) {
       `${currentPerson} / ${formatDate(currentDate)}`;
 
     allPhotos = [];
-    if (!photos.length) {
+    if (!media.length) {
       document.getElementById('status').textContent = 'В этой папке фотографий нет.';
       return;
     }
-    document.getElementById('status').textContent = `Фотографий: ${photos.length}`;
+    document.getElementById('status').textContent = `Файлов: ${media.length}`;
 
-    photos.forEach(item => {
+    media.forEach(item => {
       item.info = parseName(item.name);
       item.person = currentPerson;
       item.date = currentDate;
+      item.isVideo = VID_RE.test(item.name);
 
       const card = document.createElement('div');
       card.className = 'card';
-      card.innerHTML = `<img src="${item.preview}" alt="${item.name}" title="${item.name}">
-        <div class="cap">${item.info ? item.info.time : item.name}
+      // у видео Диск тоже отдаёт превью (кадр из ролика); если его нет — заглушка
+      const thumb = item.preview
+        ? `<img src="${item.preview}" alt="${item.name}" title="${item.name}">`
+        : `<div class="vidPh" title="${item.name}">▶</div>`;
+      card.innerHTML = `${thumb}
+        <div class="cap">${item.isVideo ? '🎬 ' : ''}${item.info ? item.info.time : item.name}
         ${item.info ? `<small>шир. ${item.info.lat.toFixed(4)}, долг. ${item.info.lon.toFixed(4)}</small>` : ''}</div>`;
       card.onclick = () => showPhoto(allPhotos.indexOf(item));
       gallery.appendChild(card);
@@ -262,11 +275,28 @@ function mapUrl(lat, lon, z) {
   return `https://yandex.ru/map-widget/v1/?l=map&ll=${lon}%2C${lat}&z=${z}&pt=${lon}%2C${lat}`;
 }
 
+function stopMedia() {
+  const vid = document.getElementById('fullVid');
+  vid.pause();
+}
+
 function showPhoto(index) {
   if (!allPhotos.length) return;
   currentIndex = (index + allPhotos.length) % allPhotos.length;
   const item = allPhotos[currentIndex];
-  document.getElementById('fullImg').src = item.file;
+
+  const img = document.getElementById('fullImg');
+  const vid = document.getElementById('fullVid');
+  if (item.isVideo) {
+    img.style.display = 'none';
+    vid.style.display = 'block';
+    vid.src = item.file;
+  } else {
+    vid.pause();
+    vid.style.display = 'none';
+    img.style.display = 'block';
+    img.src = item.file;
+  }
 
  // const coords = item.info
 //    ? ` — шир. ${item.info.lat.toFixed(4)}, долг. ${item.info.lon.toFixed(4)}`
@@ -301,11 +331,13 @@ function closeMap() {
 }
 
 function step(delta) {
+  stopMedia();
   closeMap();
   showPhoto(currentIndex + delta);
 }
 
 function closeViewer() {
+  stopMedia();
   document.getElementById('viewer').style.display = 'none';
   closeMap();
 }
@@ -335,6 +367,8 @@ document.getElementById('viewer').addEventListener('touchstart', e => {
 }, { passive: true });
 
 document.getElementById('viewer').addEventListener('touchend', e => {
+  // если пользователь взаимодействовал с плеером видео — не листаем
+  if (e.target.closest('video')) return;
   const dx = e.changedTouches[0].clientX - touchStartX;
   const dy = e.changedTouches[0].clientY - touchStartY;
   // срабатываем, если горизонтальный сдвиг больше порога и заметно больше вертикального
@@ -349,3 +383,4 @@ window.addEventListener('load', loadRoot);
 
 </body>
 </html>
+
