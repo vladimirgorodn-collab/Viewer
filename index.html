@@ -271,9 +271,9 @@ function showPhoto(index) {
   const coords = item.info
     ? ` — шир. ${item.info.lat.toFixed(4)}, долг. ${item.info.lon.toFixed(4)}`
     : '';
-  document.getElementById('counter').innerHTML =
-    `<b>${currentPerson} / ${formatDate(currentDate)} — ${currentIndex + 1} из ${allPhotos.length}</b>` +
-    (item.info ? ` — в ${item.info.time}` : '') + coords;
+ // document.getElementById('counter').innerHTML =
+//    `<b>${currentPerson} / ${formatDate(currentDate)} — ${currentIndex + 1} из ${allPhotos.length}</b>` +
+//   (item.info ? ` — в ${item.info.time}` : '') + coords;
 
   const mapBox = document.getElementById('mapBox');
   if (item.info) {
