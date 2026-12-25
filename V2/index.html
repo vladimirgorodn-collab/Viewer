@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Учёт показаний — приборы</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f9; color: #222; padding: 14px; }
+h1 { font-size: 22px; margin-bottom: 12px; color: #1a3c6e; }
+.nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.navbtn { padding: 7px 12px; border: 1px solid #cfd6e2; border-radius: 18px; background: #fff; color: #1a3c6e;
+  font-size: 13px; cursor: pointer; white-space: nowrap; }
+.navbtn.active { background: #1a5cb0; color: #fff; border-color: #1a5cb0; }
+.navbtn:hover { border-color: #1a5cb0; }
+.layout { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.left { flex: 1 1 640px; min-width: 320px; }
+.right { flex: 0 0 360px; min-width: 300px; }
+.card { background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); padding: 16px; margin-bottom: 16px; }
+.card h2 { font-size: 16px; margin-bottom: 10px; color: #1a3c6e; border-bottom: 2px solid #e3e9f2; padding-bottom: 6px; }
+.chart-box { position: relative; height: 340px; }
+.stats { display: flex; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.stat { flex: 1 1 140px; background: #eef3fb; border-radius: 8px; padding: 10px; text-align: center; }
+.stat .v { font-size: 18px; font-weight: 700; color: #1a3c6e; }
+.stat .l { font-size: 12px; color: #667; }
+.home { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
+.hcard { cursor: pointer; transition: box-shadow .15s; }
+.hcard:hover { box-shadow: 0 4px 16px rgba(26,92,176,.22); }
+.hcard h3 { font-size: 14px; color: #1a3c6e; margin-bottom: 10px; min-height: 20px; }
+.mini { position: relative; height: 130px; }
+.hint { font-size: 12px; color: #1a5cb0; margin-top: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { border: 1px solid #dfe5ee; padding: 5px 7px; text-align: center; }
+th { background: #eef3fb; color: #1a3c6e; }
+td input { width: 100%; border: 1px solid transparent; background: transparent; text-align: center; font-size: 13px; }
+td input:focus { border-color: #4a90d9; background: #fff; }
+.del { color: #c0392b; cursor: pointer; font-weight: 700; }
+.corr-up { color: #c0392b; } .corr-down { color: #1e8e3e; }
+form label { display: block; margin: 10px 0 3px; font-size: 13px; color: #444; }
+form input, form select { width: 100%; padding: 7px 9px; border: 1px solid #cfd6e2; border-radius: 6px; font-size: 14px; }
+.btnrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+button { padding: 8px 14px; border: 0; border-radius: 7px; cursor: pointer; font-size: 13px; background: #e3e9f2; color: #1a3c6e; }
+button.primary { background: #1a5cb0; color: #fff; }
+button.green { background: #1e8e3e; color: #fff; }
+button:active { opacity: .8; }
+.msg { font-size: 12px; color: #555; margin-top: 6px; margin-bottom: 6px; }
+.filterrow { display: flex; gap: 12px; flex-wrap: wrap; }
+.filterrow > div { flex: 1 1 120px; }
+.filterrow label { display: block; margin: 10px 0 3px; font-size: 13px; color: #444; }
+.filterrow input { width: 100%; padding: 7px 9px; border: 1px solid #cfd6e2; border-radius: 6px; font-size: 14px; }
+.warn { color: #b06000; font-weight: 600; }
+.err { color: #c0392b; font-weight: 600; }
+.ok { color: #1e8e3e; font-weight: 600; }
+.sec > h2 { cursor: pointer; user-select: none; }
+.sec > h2 .tri { display: inline-block; width: 18px; color: #1a3c6e; }
+.sec > h2 .hdr-chk { float: right; width: 16px; height: 16px; margin-top: 1px; }
+.sec .sec-body { display: none; }
+.sec.open .sec-body { display: block; }
+.photo-link { cursor: pointer; font-size: 15px; text-decoration: none; }
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none;
+  align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
+.modal-bg.open { display: flex; }
+.modal { background: #fff; border-radius: 10px; max-width: 920px; width: 100%;
+  max-height: 92vh; overflow: auto; padding: 16px; position: relative; }
+.modal h3 { font-size: 15px; color: #1a3c6e; margin-bottom: 10px; padding-right: 30px; }
+.modal .mclose { position: absolute; top: 10px; right: 12px; font-size: 22px; line-height: 1;
+  cursor: pointer; color: #666; border: 0; background: transparent; padding: 2px 6px; }
+.modal .mclose:hover { color: #c0392b; }
+.modal img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px; }
+.modal .mmeta { font-size: 13px; color: #555; margin: 8px 0 0; }
+.modal .merr { color: #c0392b; font-size: 13px; margin-top: 8px; }
+.modal .mlink { display: inline-block; margin-top: 10px; font-size: 13px; color: #1a5cb0; }
+@media (max-width: 900px){ .right{ flex: 1 1 100%; } }
+</style>
+</head>
+<body>
+<h1>⚡ Учёт показаний приборов</h1>
+<div class="nav" id="nav"></div>
+<div class="msg" id="loadMsg"></div>
+<div id="view"></div>
+
+<div class="modal-bg" id="photoModal">
+  <div class="modal">
+    <button class="mclose" id="photoClose" title="Закрыть">✕</button>
+    <h3 id="photoTitle">Фото</h3>
+    <div id="photoBody"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const LS = 'meterMulti_v5';
+
+const DATA_URLS = [
+  'https://disk.yandex.ru/d/Vm7XR1EotJIECw',
+  'https://disk.yandex.ru/d/pgrIO-PRgreMzA',
+  'https://disk.yandex.ru/d/tIow0ybCXod-UQ'
+];
+const LOCAL_FILES = ['показания.txt', 'показания.json', 'pokazaniya.csv'];
+
+let devices = [], cur = null, curIdx = -1, curView = 'home', charts = [], demoMode = false;
+let store = { byName: {}, del: {} };
+
+const $ = id => document.getElementById(id);
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function fmt(n){ return n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }); }
+function unitOf(d){ return d.settings.unit || 'кВт·ч'; }
+function corrOf(d, r){ return d.settings.corrOn ? (parseFloat(r.corr) || 0) : 0; }
+function adjOf(d, r){ return r.value + corrOf(d, r); }
+function consArr(d){
+  const out = [];
+  for (let i = 1; i < d.records.length; i++) out.push(d.records[i].value - d.records[i-1].value);
+  return out;
+}
+function defaultSettings(){
+  return { name:'', acc:'', meter:'', tariff:0, day:25, norm:0, normTariff:'',
+    mail1:'', mail2:'', corr:0, corrOn:true, unit:'' };
+}
+function loadStore(){
+  try { const s = JSON.parse(localStorage.getItem(LS)); if (s && s.byName) store = { byName: s.byName, del: s.del || {} }; }
+  catch(e){}
+}
+function saveStore(){
+  if (demoMode) return;
+  try { localStorage.setItem(LS, JSON.stringify(store)); } catch(e){}
+}
+function settingsFor(name){
+  const s = Object.assign(defaultSettings(), store.byName[name] || {});
+  if (!s.unit) s.unit = /маномет/i.test(name) ? 'Бар' : 'кВт·ч';
+  return s;
+}
+function recKey(r){ return r.date + '|' + (r.time || ''); }
+function markDeleted(d, rec){
+  if (!store.del[d.name]) store.del[d.name] = {};
+  store.del[d.name][recKey(rec)] = 1; saveStore();
+}
+function msg(text, cls){
+  const m = $('loadMsg');
+  if (m) { m.textContent = text; m.className = 'msg ' + (cls || ''); }
+}
+
+/* ================= разбор данных ================= */
+function normDate(s){
+  let m = String(s).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + '-' + String(m[2]).padStart(2,'0') + '-' + String(m[3]).padStart(2,'0');
+  m = String(s).trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+  if (m) return m[3] + '-' + String(m[2]).padStart(2,'0') + '-' + String(m[1]).padStart(2,'0');
+  return null;
+}
+function parseRead(arr){
+  const recs = [];
+  (arr || []).forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    const d = normDate(r.date); if (!d) return;
+    const val = parseFloat(String(r.value).replace(',', '.'));
+    if (!isFinite(val) || val < 0) return;
+    recs.push({
+      date: d, period: d.slice(0,7), value: val,
+      corr: parseFloat(r.corr) || 0,
+      time: String(r.time || '').trim(),
+      pos: String(r.pos || '').trim(),
+      url: String(r.url || '').trim()
+    });
+  });
+  return recs;
+}
+function isDeviceObj(o){
+  return !!o && typeof o === 'object' && !Array.isArray(o) &&
+    typeof o.type === 'string' && o.type.trim() !== '' && Array.isArray(o.read);
+}
+function collectDeviceArrays(x, out){
+  if (Array.isArray(x)) {
+    if (x.length && x.every(isDeviceObj)) { out.push(x); return; }
+    x.forEach(v => collectDeviceArrays(v, out)); return;
+  }
+  if (x && typeof x === 'object') Object.keys(x).forEach(k => collectDeviceArrays(x[k], out));
+}
+function dedupe(recs){
+  const by = {};
+  recs.forEach(r => { by[r.date + '|' + (r.time || '') + '|' + r.value] = r; });
+  return Object.keys(by).sort().map(k => by[k]);
+}
+function makeDevice(name, recs){ return { name: name, records: dedupe(recs) }; }
+function parseJsonDevices(text){
+  let data; try { data = JSON.parse(String(text).replace(/^\ufeff/, '')); } catch(e){ return []; }
+  const arrs = []; collectDeviceArrays(data, arrs);
+  const list = [];
+  arrs.forEach(arr => arr.forEach(o => {
+    const recs = parseRead(o.read);
+    if (recs.length) list.push(makeDevice(String(o.type).trim(), recs));
+  }));
+  return list;
+}
+function parseDataFile(text){
+  const recs = [];
+  String(text).replace(/^\ufeff/, '').split(/\r?\n/).forEach(line => {
+    line = line.trim();
+    if (!line || line.startsWith('#') || /^дата/i.test(line)) return;
+    const cells = line.split(';').map(s => s.trim());
+    if (cells.length < 2) return;
+    const d = normDate(cells[0]); if (!d) return;
+    const tm = cells[0].match(/(\d{1,2}:\d{2})/);
+    const val = parseFloat(String(cells[1]).replace(',', '.'));
+    if (!isFinite(val) || val < 0) return;
+    const corr = (cells.length > 2 && cells[2] !== '') ? (parseFloat(String(cells[2]).replace(',', '.')) || 0) : 0;
+    recs.push({ date: d, period: d.slice(0,7), value: val, corr: corr,
+      time: tm ? tm[1] : '', pos: '', url: '' });
+  });
+  return recs;
+}
+
+const DEMO_JSON = {
+"electricity_meters": [
+ {"type":"Манометр Росма ТМ-321Т.00 (0…6 Bar) NPT 1/4. 1,5","read":[
+  {"date":"2025-12-25","time":"09:15","value":4123.456},{"date":"2026-01-25","time":"09:20","value":4248.473},
+  {"date":"2026-02-25","time":"09:05","value":4371.253},{"date":"2026-03-25","time":"09:10","value":4499.04},
+  {"date":"2026-04-25","time":"09:25","value":4621.939},{"date":"2026-05-25","time":"09:00","value":4744.201},
+  {"date":"2026-06-25","time":"09:15","value":4873.099},{"date":"2026-07-25","time":"09:30","value":5010.596},
+  {"date":"2026-08-25","time":"09:10","value":5138.082},{"date":"2026-09-25","time":"09:20","value":5264.627},
+  {"date":"2026-10-25","time":"09:05","value":5391.656},{"date":"2026-11-25","time":"09:35","value":8245.777}]},
+ {"type":"Манометр Росма ТМ-321Р.00 (0…1,6 Bar) NPT 1/4. 1,5","read":[
+  {"date":"2025-12-25","time":"09:15","value":2650.123},{"date":"2026-01-25","time":"09:20","value":2753.262},
+  {"date":"2026-02-25","time":"09:05","value":2860.301},{"date":"2026-03-25","time":"09:10","value":2960.037},
+  {"date":"2026-04-25","time":"09:25","value":3064.501},{"date":"2026-05-25","time":"09:00","value":3167.953},
+  {"date":"2026-06-25","time":"09:15","value":3271.7},{"date":"2026-07-25","time":"09:30","value":3381.698},
+  {"date":"2026-08-25","time":"09:10","value":3495.764},{"date":"2026-09-25","time":"09:20","value":3597.617},
+  {"date":"2026-10-25","time":"09:05","value":3702.416},{"date":"2026-11-25","time":"09:35","value":6117.441}]},
+ {"type":"Манометр Росма ТМ-521Р.00 (0…10 Bar) NPT 1/2. 1,0","read":[
+  {"date":"2025-12-25","time":"09:15","value":3650.291},{"date":"2026-01-25","time":"09:20","value":3734.677},
+  {"date":"2026-02-25","time":"09:05","value":3819.679},{"date":"2026-03-25","time":"09:10","value":3903.831},
+  {"date":"2026-04-25","time":"09:25","value":3983.715},{"date":"2026-05-25","time":"09:00","value":4071.493},
+  {"date":"2026-06-25","time":"09:15","value":4153.233},{"date":"2026-07-25","time":"09:30","value":4249.481},
+  {"date":"2026-08-25","time":"09:10","value":4343.418},{"date":"2026-09-25","time":"09:20","value":4423.666},
+  {"date":"2026-10-25","time":"09:05","value":4509.411},{"date":"2026-11-25","time":"09:35","value":6558.524}]}
+]
+};
+const DEMO_TEXT = JSON.stringify(DEMO_JSON);
+
+function setDevices(list, isDemo){
+  demoMode = isDemo;
+  devices = list;
+  devices.forEach(d => {
+    d.settings = settingsFor(d.name);
+    if (!isDemo && store.del[d.name]) {
+      d.records = d.records.filter(r => !store.del[d.name][recKey(r)]);
+    }
+  });
+}
+function rerender(){
+  if (curView === 'home') viewHome();
+  else if (typeof curView === 'number' && curView < devices.length) viewDevice(curView);
+  else viewHome();
+}
+function fetchText(url){
+  return fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(),
+    { cache: 'no-store', referrerPolicy: 'no-referrer' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+}
+
+async function yadiskMeta(url){
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
+    encodeURIComponent(url) + '&limit=200';
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return await r.json();
+}
+async function loadFromYadiskFile(url){
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+    encodeURIComponent(url);
+  const meta = await (await fetch(api, { referrerPolicy: 'no-referrer' })).json();
+  if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
+  return await fetchText(meta.href);
+}
+async function loadFromYadiskFolder(url){
+  const meta = await yadiskMeta(url);
+  if (!meta || meta.type !== 'dir') throw new Error('не папка');
+  const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+    encodeURIComponent(url);
+  const dl = await (await fetch(dlApi, { referrerPolicy: 'no-referrer' })).json();
+  if (!dl.href) throw new Error(dl.description || 'нет ссылки на скачивание архива');
+  const buf = await (await fetch(dl.href, { referrerPolicy: 'no-referrer' })).arrayBuffer();
+  if (typeof JSZip === 'undefined') throw new Error('JSZip не подключён');
+  const zip = await JSZip.loadAsync(buf);
+  const names = Object.keys(zip.files).filter(n => !zip.files[n].dir &&
+    /\.(json|txt|csv)$/i.test(n));
+  const out = [];
+  for (const n of names) out.push({ name: n, text: await zip.files[n].async('string') });
+  return out;
+}
+async function yadiskDirectImage(url){
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+    encodeURIComponent(url);
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const meta = await r.json();
+  if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
+  return meta.href;
+}
+
+/* ================= загрузка из нескольких источников ================= */
+async function loadFromFiles(){
+  const sources = [];
+  const errors = [];
+
+  for (let i = 0; i < DATA_URLS.length; i++) {
+    const url = DATA_URLS[i];
+    const num = i + 1;
+    const tag = String(num);
+    try {
+      try {
+        const t = await loadFromYadiskFile(url);
+        sources.push({ label: tag, num: num, text: t });
+      } catch (e1) {
+        const arr = await loadFromYadiskFolder(url);
+        arr.forEach((f, j) => sources.push({ label: tag, num: num, text: f.text, fileName: f.name }));
+      }
+    } catch (e) {
+      errors.push(tag + ' (' + url + ') — ' + e.message);
+    }
+  }
+
+  if (!sources.length) {
+    for (const f of LOCAL_FILES) {
+      try {
+        const t = await fetchText(f);
+        sources.push({ label: 'локальный', num: 1, text: t });
+        break;
+      } catch (e) {}
+    }
+  }
+
+  if (!sources.length) {
+    msg('Не удалось прочитать ни один файл показаний. ' +
+        (errors.length ? 'Ошибки: ' + errors.join('; ') + '. ' : '') +
+        'Проверьте публичные ссылки в DATA_URLS или положите файл показаний рядом со страницей.', 'err');
+    return;
+  }
+
+  const all = [];
+  sources.forEach(src => {
+    let list = parseJsonDevices(src.text);
+    if (!list.length) {
+      const recs = parseDataFile(src.text);
+      if (recs.length) list.push(makeDevice('Электросчётчик', recs));
+    }
+    list.forEach(d => {
+      /* Метка источника: номер с точкой ПЕРЕД названием прибора */
+      d.name = src.num + '.  ' + d.name;
+      all.push(d);
+    });
+  });
+
+  if (!all.length) { msg('В файлах не найдено данных приборов.', 'err'); return; }
+
+  const oldBy = {}; devices.forEach(od => { oldBy[od.name] = od; });
+  all.forEach(d => {
+    const od = oldBy[d.name];
+    if (od) d.records.forEach(r => {
+      const o2 = od.records.find(x => x.date === r.date && (x.time || '') === (r.time || ''));
+      if (o2 && !r.corr) r.corr = o2.corr || 0;
+    });
+  });
+
+  setDevices(all, false);
+  msg('Приборов — ' + devices.length +
+      (errors.length ? '. Ошибки: ' + errors.join('; ') : ''), 'ok');
+  rerender();
+}
+
+/* ================= модальное окно фото ================= */
+let photoCache = {};
+async function openPhoto(rec, devName){
+  const bg = $('photoModal');
+  const title = $('photoTitle');
+  const body = $('photoBody');
+  title.textContent = 'Фото — ' + devName;
+  body.innerHTML = '';
+  const meta = document.createElement('div');
+  meta.className = 'mmeta';
+  meta.textContent = 'Дата: ' + rec.date.split('-').reverse().join('.') +
+    (rec.time ? ' ' + rec.time : '') +
+    ' · Показание: ' + fmt(rec.value) +
+    (rec.pos ? ' · Координаты: ' + rec.pos : '');
+  body.appendChild(meta);
+
+  const link = document.createElement('a');
+  link.className = 'mlink';
+  link.href = rec.url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Открыть оригинал в новой вкладке ↗';
+  body.appendChild(link);
+
+  const img = document.createElement('img');
+  img.alt = 'Фото показания';
+  img.style.marginTop = '10px';
+  body.appendChild(img);
+
+  bg.classList.add('open');
+
+  try {
+    let direct = photoCache[rec.url];
+    if (!direct) {
+      direct = await yadiskDirectImage(rec.url);
+      photoCache[rec.url] = direct;
+    }
+    img.src = direct;
+  } catch (e) {
+    const err = document.createElement('div');
+    err.className = 'merr';
+    err.textContent = 'Не удалось загрузить фото напрямую (' + e.message +
+      '). Откройте оригинал по ссылке выше.';
+    body.appendChild(err);
+  }
+}
+function closePhoto(){
+  const bg = $('photoModal');
+  bg.classList.remove('open');
+  $('photoBody').innerHTML = '';
+}
+function wirePhotoModal(){
+  $('photoClose').addEventListener('click', closePhoto);
+  $('photoModal').addEventListener('click', e => {
+    if (e.target === $('photoModal')) closePhoto();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closePhoto();
+  });
+}
+
+/* ================= навигация ================= */
+function killCharts(){
+  charts.forEach(c => { try { c.destroy(); } catch(e){} });
+  charts = [];
+}
+function renderNav(){
+  const nav = $('nav'); nav.innerHTML = '';
+  const mk = (label, fn, active, title) => {
+    const b = document.createElement('button');
+    b.className = 'navbtn' + (active ? ' active' : '');
+    b.textContent = label;
+    if (title) b.title = title;
+    b.addEventListener('click', fn);
+    nav.appendChild(b);
+    return b;
+  };
+  mk('🏠 Главная', viewHome, curView === 'home');
+  mk('⟳ Обновить данные', () => { msg('Обновление данных…'); loadFromFiles(); });
+  /* полное название прибора на кнопке */
+  devices.forEach((d, i) => mk(d.name, () => viewDevice(i), curView === i, d.name));
+}
+
+/* ================= главная страница ================= */
+function viewHome(){
+  curView = 'home'; killCharts(); cur = null; curIdx = -1;
+  const v = $('view'); v.innerHTML = '';
+  if (demoMode) {
+    const b = document.createElement('div');
+    b.className = 'msg warn';
+    b.textContent = 'Файл показаний не найден — показаны демо-данные. Положите файл показаний рядом со страницей или вставьте публичную ссылку в DATA_URLS.';
+    v.appendChild(b);
+  }
+  const wrap = document.createElement('div'); wrap.className = 'home';
+  devices.forEach((d, i) => wrap.appendChild(homeCard(d, i)));
+  v.appendChild(wrap);
+  renderNav();
+}
+function homeCard(d, i){
+  const c = document.createElement('div');
+  c.className = 'hcard card';
+  c.title = 'Открыть страницу прибора';
+  c.addEventListener('click', () => viewDevice(i));
+  const h = document.createElement('h3'); h.textContent = d.name; c.appendChild(h);
+  const recs = d.records, last = recs[recs.length - 1], prev = recs.length > 1 ? recs[recs.length - 2] : null;
+  const ca = consArr(d);
+  const avg = ca.length ? ca.reduce((a, b) => a + b, 0) / ca.length : 0;
+  c.insertAdjacentHTML('beforeend',
+    '<div class="stats">' +
+    '<div class="stat"><div class="l">Последнее показание</div><div class="v">' + (last ? fmt(last.value) : '—') + '</div>' +
+    '<div class="l">' + (last ? last.date.split('-').reverse().join('.') + (last.time ? ' ' + last.time : '') : '') + '</div></div>' +
+    '<div class="stat"><div class="l">Расход за мес</div><div class="v">' + (prev ? fmt(last.value - prev.value) : '—') + '</div></div>' +
+    '<div class="stat"><div class="l">Средний расход / мес</div><div class="v">' + (ca.length ? fmt(avg) : '—') + '</div></div>' +
+    '<div class="stat"><div class="l">Расход за 12 мес</div><div class="v">' + (ca.length ? fmt(ca.reduce((a, b) => a + b, 0)) : '—') + '</div></div>' +
+    '</div>' +
+    '<div class="mini"><canvas id="mini' + i + '"></canvas></div>' +
+    '<div class="hint">Открыть страницу прибора →</div>');
+  const cvs = c.querySelector('canvas');
+  if (cvs && recs.length) {
+    const show = recs.slice(-12);
+    const ch = new Chart(cvs, {
+      type: 'line',
+      data: {
+        labels: show.map(r => {
+          const dd = r.date.slice(8,10) + '.' + r.date.slice(5,7);
+          return r.time ? dd + ' ' + r.time : dd;
+        }),
+        datasets: [{ label: 'Показания, ' + unitOf(d), data: show.map(r => adjOf(d, r)),
+          borderColor: '#1a5cb0', backgroundColor: 'rgba(26,92,176,.12)', fill: true, tension: .2, pointRadius: 2 }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+    });
+    charts.push(ch);
+  }
+  return c;
+}
+
+/* ================= страница прибора ================= */
+function viewDevice(i){
+  if (typeof i !== 'number' || !devices[i]) { viewHome(); return; }
+  curView = i; killCharts();
+  buildDevicePage(devices[i], i);
+  renderNav();
+}
+function deviceTpl(d, u){
+  return '' +
+  '<div class="layout">' +
+    '<div class="left">' +
+      '<div class="card">' +
+        '<h2>График показаний</h2>' +
+        '<div class="stats">' +
+          '<div class="stat"><div class="l">Последнее показание</div><div class="v" id="stLast">—</div></div>' +
+          '<div class="stat"><div class="l">Средний расход / мес</div><div class="v" id="stAvg">—</div></div>' +
+          '<div class="stat"><div class="l">Расход за 12 мес</div><div class="v" id="stYear">—</div></div>' +
+        '</div>' +
+        '<div class="chart-box"><canvas id="chart"></canvas></div>' +
+        '<div class="msg">Точки с фото кликабельны — нажмите на точку, чтобы открыть снимок.</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<h2>История показаний</h2>' +
+        '<div style="overflow-x:auto">' +
+        '<table id="tbl"><thead><tr>' +
+          '<th>Дата</th><th>Период</th><th>Показание, ' + u + '</th><th>Корр., ' + u + '</th>' +
+          '<th>Скорр. показание</th><th>Расход, ' + u + '</th><th>Сумма, ₽</th><th>Фото</th><th></th>' +
+        '</tr></thead><tbody></tbody></table></div>' +
+        '<div class="btnrow"><button id="csvBtn">Выгрузить CSV</button></div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="right">' +
+
+      '<div class="card sec" id="secSet">' +
+        '<h2><span class="tri">▸</span>Настройки</h2>' +
+        '<div class="sec-body">' +
+          '<form id="set">' +
+            '<label>Название прибора (для отчёта)</label><input type="text" id="setDevName">' +
+            '<label>ФИО плательщика</label><input type="text" id="setName">' +
+            '<label>Лицевой счёт</label><input type="text" id="setAcc">' +
+            '<label>№ счётчика</label><input type="text" id="setMeter">' +
+            '<label>Единица измерения</label><input type="text" id="setUnit">' +
+            '<label>Тариф, ₽/' + u + '</label><input type="number" step="0.01" id="setTariff">' +
+            '<label>Соцнорма, ' + u + '/мес</label><input type="number" step="1" id="setNorm">' +
+            '<label>Тариф сверх соцнормы, ₽/' + u + '</label><input type="number" step="0.01" id="setNormTariff">' +
+            '<label>День снятия показаний</label><input type="number" min="1" max="28" id="setDay">' +
+            '<label>Email 1</label><input type="email" id="setMail1">' +
+            '<label>Email 2</label><input type="email" id="setMail2">' +
+            '<div class="btnrow"><button type="submit" class="primary">Сохранить настройки</button></div>' +
+            '<div class="msg" id="setInfo">Настройки сохраняются в браузере отдельно для каждого прибора.</div>' +
+          '</form>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card sec" id="secCorr">' +
+        '<h2><span class="tri">▸</span>Корректировать показания' +
+          '<input type="checkbox" class="hdr-chk" id="corrChk" title="Включить / выключить коррекцию"></h2>' +
+        '<div class="sec-body">' +
+          '<label>На значение</label>' +
+          '<div style="display:flex;align-items:center;gap:8px">' +
+            '<input type="number" step="0.01" id="corrVal" style="flex:1">' +
+            '<span>' + u + '</span>' +
+          '</div>' +
+          '<div class="msg">Коррекция применяется к каждому месяцу: скорректированное показание = реальное + коррекция. Значение больше 0 — передаём больше реального, меньше 0 — меньше. Галочка в заголовке включает и выключает коррекцию целиком.</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card sec" id="secArch">' +
+        '<h2><span class="tri">▸</span>Архив</h2>' +
+        '<div class="sec-body">' +
+          '<div class="filterrow">' +
+            '<div><label>От</label><input type="month" id="aFrom"></div>' +
+            '<div><label>До</label><input type="month" id="aTo"></div>' +
+          '</div>' +
+          '<div class="btnrow"><button id="resetBtn">Сбросить фильтр</button></div>' +
+          '<div class="msg">Фильтр действует на график и таблицу истории: остаются записи, попавшие в выбранный диапазон месяцев.</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card sec" id="secRep">' +
+        '<h2><span class="tri">▸</span>Отчет</h2>' +
+        '<div class="sec-body">' +
+          '<div class="filterrow">' +
+            '<div><label>От</label><input type="month" id="rFrom"></div>' +
+            '<div><label>До</label><input type="month" id="rTo"></div>' +
+          '</div>' +
+          '<div class="btnrow">' +
+            '<button class="primary" id="repView">Просмотреть отчет</button>' +
+            '<button class="green" id="repMail">Отправить на email</button>' +
+            '<button id="repCopy">Копировать текст</button>' +
+          '</div>' +
+          '<div class="msg">Отчёт формируется по реальным и скорректированным показаниям за выбранный период и открывается в отдельном окне — там его можно сохранить в файл .html и распечатать.</div>' +
+        '</div>' +
+      '</div>' +
+
+    '</div>' +
+  '</div>';
+}
+function buildDevicePage(d, idx){
+  cur = d; curIdx = idx;
+  const v = $('view');
+  v.innerHTML = deviceTpl(d, esc(unitOf(d)));
+  wireSections(v);
+  wireSettings(d);
+  wireCorr(d);
+  wireArchive(d);
+  wireCsv(d, idx);
+  wireReport(d);
+  renderTable(d); renderChart(d); renderStats(d);
+}
+function wireSections(root){
+  root.querySelectorAll('.sec > h2').forEach(h => {
+    h.addEventListener('click', e => {
+      if (e.target && e.target.tagName === 'INPUT') return;
+      h.parentElement.classList.toggle('open');
+      const tri = h.querySelector('.tri');
+      if (tri) tri.textContent = h.parentElement.classList.contains('open') ? '▼' : '▸';
+    });
+  });
+}
+function render(){ if (cur) { renderTable(cur); renderChart(cur); renderStats(cur); } }
+
+/* ---- таблица ---- */
+function filtered(d){
+  const f = $('aFrom') ? $('aFrom').value : '', t = $('aTo') ? $('aTo').value : '';
+  if (!f && !t) return d.records;
+  return d.records.filter(r => (!f || r.period >= f) && (!t || r.period <= t));
+}
+function renderTable(d){
+  const tb = $('tbl').querySelector('tbody'); tb.innerHTML = '';
+  filtered(d).forEach(r => {
+    const gi = d.records.indexOf(r);
+    const cons = gi > 0 ? r.value - d.records[gi - 1].value : 0;
+    const adj = adjOf(d, r);
+    const sum = cons * (parseFloat(d.settings.tariff) || 0);
+    const dt = r.date.split('-').reverse().join('.') + (r.time ? ' ' + r.time : '');
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td>' + dt + '</td>' +
+      '<td>' + r.period.split('-').reverse().join('.') + '</td>' +
+      '<td>' + fmt(r.value) + '</td>' +
+      '<td>' + (corrOf(d, r) > 0 ? '+' : '') + fmt(corrOf(d, r)) + '</td>' +
+      '<td>' + fmt(adj) + '</td>' +
+      '<td>' + fmt(cons) + '</td>' +
+      '<td>' + fmt(sum) + '</td>' +
+      '<td>' + (r.url ? '<a class="photo-link" title="Открыть фото">📷</a>' : '—') + '</td>' +
+      '<td><span class="del" data-i="' + gi + '" title="Удалить">✕</span></td>';
+    const c = corrOf(d, r);
+    if (c > 0) tr.children[4].className = 'corr-up';
+    else if (c < 0) tr.children[4].className = 'corr-down';
+    const ph = tr.querySelector('.photo-link');
+    if (ph) ph.addEventListener('click', e => { e.stopPropagation(); openPhoto(r, d.name); });
+    tb.appendChild(tr);
+  });
+  tb.querySelectorAll('.del[data-i]').forEach(sp => {
+    sp.addEventListener('click', e => {
+      if (!confirm('Удалить запись?')) return;
+      const i = +e.target.dataset.i;
+      if (i >= 0 && i < d.records.length) {
+        const rec = d.records[i];
+        markDeleted(d, rec);
+        d.records.splice(i, 1);
+        render();
+      }
+    });
+  });
+}
+
+/* ---- график ---- */
+let chart;
+function renderChart(d){
+  const recs = filtered(d), base = d.records;
+  const labels = recs.map(r => {
+    const dd = r.date.slice(8,10) + '.' + r.date.slice(5,7) + '.' + r.date.slice(2,4);
+    return r.time ? dd + ' ' + r.time : dd;
+  });
+  const real = recs.map(r => r.value);
+  const adj = recs.map(r => adjOf(d, r));
+  const cons = recs.map(r => {
+    const gi = base.indexOf(r);
+    return gi > 0 ? r.value - base[gi - 1].value : 0;
+  });
+  const u = unitOf(d);
+  const data = {
+    labels: labels,
+    datasets: [
+      { type: 'bar', label: 'Расход, ' + u, data: cons, backgroundColor: 'rgba(74,144,217,.45)', yAxisID: 'y1', order: 3 },
+      { type: 'line', label: 'Показания (реальные)', data: real, borderColor: '#1a5cb0',
+        backgroundColor: '#1a5cb0', tension: .2, pointRadius: 4, pointHoverRadius: 6, yAxisID: 'y2', order: 1 },
+      { type: 'line', label: 'Показания (скорректированные)', data: adj, borderColor: '#e67e22',
+        borderDash: [6, 4], backgroundColor: '#e67e22', tension: .2, pointRadius: 4, pointHoverRadius: 6, yAxisID: 'y2', order: 2 }
+    ]
+  };
+  const opts = {
+    responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { position: 'bottom' } },
+    scales: {
+      y1: { position: 'left', title: { display: true, text: 'Расход, ' + u }, grid: { drawOnChartArea: false }, beginAtZero: true },
+      y2: { position: 'right', title: { display: true, text: 'Показания, ' + u } }
+    },
+    onHover: (evt, els) => {
+      evt.native.target.style.cursor = els.length ? 'pointer' : 'default';
+    },
+    onClick: (evt, els) => {
+      if (!els.length) return;
+      const idx = els[0].index;
+      const rec = recs[idx];
+      if (rec && rec.url) openPhoto(rec, d.name);
+    }
+  };
+  if (chart) chart.destroy();
+  chart = new Chart($('chart'), { data: data, options: opts });
+  charts.push(chart);
+}
+function renderStats(d){
+  const recs = filtered(d);
+  const last = recs.length ? recs[recs.length - 1] : null;
+  $('stLast').textContent = last ? fmt(last.value) + ' ' + unitOf(d) : '—';
+  const cons = consArr(d).filter(x => x !== null);
+  const avg = cons.length ? cons.reduce((a, b) => a + b, 0) / cons.length : 0;
+  $('stAvg').textContent = cons.length ? fmt(avg) + ' ' + unitOf(d) : '—';
+  $('stYear').textContent = cons.length ? fmt(cons.reduce((a, b) => a + b, 0)) + ' ' + unitOf(d) : '—';
+}
+
+/* ---- настройки ---- */
+function fillSettings(d){
+  const s = d.settings;
+  $('setDevName').value = d.name;
+  $('setName').value = s.name || ''; $('setAcc').value = s.acc || '';
+  $('setMeter').value = s.meter || ''; $('setUnit').value = unitOf(d);
+  $('setTariff').value = s.tariff ?? ''; $('setNorm').value = s.norm ?? '';
+  $('setNormTariff').value = s.normTariff ?? ''; $('setDay').value = s.day || '';
+  $('setMail1').value = s.mail1 || ''; $('setMail2').value = s.mail2 || '';
+  $('corrChk').checked = s.corrOn !== false;
+  $('corrVal').value = s.corr ?? 0;
+}
+function wireSettings(d){
+  fillSettings(d);
+  $('set').addEventListener('submit', e => {
+    e.preventDefault();
+    const s = d.settings;
+    const newUnit = ($('setUnit').value.trim() || unitOf(d));
+    if ($('setDevName').value.trim() && $('setDevName').value.trim() !== d.name) {
+      const nn = $('setDevName').value.trim();
+      if (store.byName[d.name]) { store.byName[nn] = store.byName[d.name]; delete store.byName[d.name]; }
+      if (store.del[d.name]) { store.del[nn] = store.del[d.name]; delete store.del[d.name]; }
+      d.name = nn;
+    }
+    s.name = $('setName').value; s.acc = $('setAcc').value; s.meter = $('setMeter').value;
+    s.unit = newUnit;
+    s.tariff = parseFloat($('setTariff').value) || 0; s.day = +$('setDay').value || 25;
+    s.norm = parseFloat($('setNorm').value) || 0;
+    s.normTariff = $('setNormTariff').value === '' ? '' : (parseFloat($('setNormTariff').value) || 0);
+    s.mail1 = $('setMail1').value.trim(); s.mail2 = $('setMail2').value.trim();
+    store.byName[d.name] = s; saveStore();
+    msg('Настройки сохранены ' + new Date().toLocaleTimeString('ru-RU'), 'ok');
+    viewDevice(curIdx);
+  });
+}
+/* ---- коррекция ---- */
+function wireCorr(d){
+  $('corrChk').addEventListener('change', e => {
+    d.settings.corrOn = e.target.checked; store.byName[d.name] = d.settings; saveStore(); render();
+  });
+  $('corrVal').addEventListener('change', e => {
+    d.settings.corr = parseFloat(e.target.value) || 0; store.byName[d.name] = d.settings; saveStore(); render();
+  });
+}
+/* ---- архив ---- */
+function wireArchive(d){
+  $('aFrom').addEventListener('change', render);
+  $('aTo').addEventListener('change', render);
+  $('resetBtn').addEventListener('click', () => { $('aFrom').value = ''; $('aTo').value = ''; render(); });
+}
+/* ---- CSV ---- */
+function wireCsv(d, idx){
+  $('csvBtn').addEventListener('click', () => {
+    const u = unitOf(d);
+    const rows = [['Дата','Время','Период','Показание, ' + u,'Корр., ' + u,'Скорр. показание','Расход, ' + u,'Сумма, ₽','Координаты','Фото']];
+    filtered(d).forEach(r => {
+      const gi = d.records.indexOf(r);
+      const cons = gi > 0 ? r.value - d.records[gi - 1].value : 0;
+      rows.push([r.date, r.time || '', r.period, r.value, corrOf(d, r), adjOf(d, r), cons,
+        (cons * (parseFloat(d.settings.tariff) || 0)).toFixed(2), r.pos || '', r.url || '']);
+    });
+    const csv = rows.map(rw => rw.join(';')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'pokazaniya_' + (idx + 1) + '.csv'; a.click();
+  });
+}
+/* ---- отчёт ---- */
+function reportData(d){
+  const f = $('rFrom').value, t = $('rTo').value;
+  let recs = d.records;
+  if (f) recs = recs.filter(r => r.period >= f);
+  if (t) recs = recs.filter(r => r.period <= t);
+  const s = d.settings, base = d.records, u = unitOf(d);
+  const baseTariff = parseFloat(s.tariff) || 0;
+  const norm = parseFloat(s.norm) || 0;
+  const overSet = !(s.normTariff === '' || s.normTariff === null || typeof s.normTariff === 'undefined');
+  const overTariff = overSet ? (parseFloat(s.normTariff) || 0) : baseTariff;
+  const rows = [];
+  let totalCons = 0, totalSum = 0, totalWithin = 0, totalOver = 0;
+  recs.forEach(r => {
+    const gi = base.indexOf(r);
+    const show = adjOf(d, r);
+    const cons = gi > 0 ? show - adjOf(d, base[gi - 1]) : null;
+    let within = 0, over = 0, sum = 0, tariffText = '';
+    if (cons !== null) {
+      if (norm > 0) { within = Math.min(cons, norm); over = Math.max(cons - norm, 0); }
+      else { within = cons; over = 0; }
+      sum = within * baseTariff + over * overTariff;
+      tariffText = (norm > 0 && over > 0)
+        ? fmt(baseTariff) + ' * ' + fmt(within) + ' ' + u + ' + ' + fmt(overTariff) + ' * ' + fmt(over) + ' ' + u
+        : fmt(baseTariff) + ' * ' + fmt(cons) + ' ' + u;
+      totalCons += cons; totalSum += sum; totalWithin += within; totalOver += over;
+    } else {
+      tariffText = '—';
+    }
+    rows.push({ date: r.date, period: r.period, show: show, cons: cons, within: within, over: over, sum: sum, tariffText: tariffText });
+  });
+  return { d: d, s: s, rows: rows, baseTariff: baseTariff, norm: norm, overSet: overSet, overTariff: overTariff,
+    totalCons: totalCons, totalSum: totalSum, totalWithin: totalWithin, totalOver: totalOver };
+}
+function reportText(d){
+  const dd = reportData(d);
+  if (!dd.rows.length) return null;
+  const s = dd.s, u = unitOf(d);
+  const lines = [];
+  lines.push('ОТЧЁТ О ПОКАЗАНИЯХ ПРИБОРА УЧЁТА');
+  lines.push('Прибор: ' + d.name);
+  lines.push('Период: с ' + dd.rows[0].date.split('-').reverse().join('.') +
+    ' по ' + dd.rows[dd.rows.length - 1].date.split('-').reverse().join('.'));
+  if (s.name) lines.push('Плательщик: ' + s.name);
+  if (s.acc)  lines.push('Лицевой счёт: ' + s.acc);
+  if (s.meter) lines.push('№ счётчика: ' + s.meter);
+  if (s.tariff) lines.push('Тариф: ' + fmt(s.tariff) + ' ₽/' + u);
+  if (dd.norm > 0) lines.push('Соцнорма: ' + fmt(dd.norm) + ' ' + u + '/мес');
+  if (dd.norm > 0 && dd.overSet) lines.push('Тариф сверх соцнормы: ' + fmt(dd.overTariff) + ' ₽/' + u);
+  lines.push('');
+  lines.push('Дата | Период | Показание, ' + u + ' | Расход, ' + u + ' | Тариф, ₽/' + u + ' | Сумма, ₽');
+  dd.rows.forEach(r => {
+    lines.push(r.date.split('-').reverse().join('.') + ' | ' + r.period.split('-').reverse().join('.') +
+      ' | ' + fmt(r.show) + ' | ' + (r.cons === null ? '—' : fmt(r.cons)) +
+      ' | ' + r.tariffText + ' | ' + (r.cons === null ? '—' : fmt(r.sum)));
+  });
+  lines.push('');
+  lines.push('Итого расход: ' + fmt(dd.totalCons) + ' ' + u + ', сумма: ' + fmt(dd.totalSum) + ' ₽');
+  if (dd.norm > 0) {
+    lines.push('');
+    lines.push('Распределение по соцнорме:');
+    lines.push('В пределах соцнормы: ' + fmt(dd.totalWithin) + ' ' + u + ' * ' + fmt(dd.baseTariff) +
+      ' ₽ = ' + fmt(dd.totalWithin * dd.baseTariff) + ' ₽');
+    lines.push('Сверх соцнормы: ' + fmt(dd.totalOver) + ' ' + u + ' * ' + fmt(dd.overTariff) +
+      ' ₽ = ' + fmt(dd.totalOver * dd.overTariff) + ' ₽' +
+      (dd.overSet ? '' : ' (тариф сверх соцнормы не задан — по основному тарифу)'));
+    lines.push('Итого: ' + fmt(dd.totalCons) + ' ' + u + ', ' + fmt(dd.totalSum) + ' ₽');
+  }
+  lines.push('');
+  lines.push('Как считается:');
+  lines.push('- Показание в отчёте — скорректированное: реальное + коррекция (если включена).');
+  lines.push('- Расход за месяц = показание месяца - показание предыдущего месяца.');
+  lines.push(dd.norm > 0
+    ? '- Сумма за месяц = расход в пределах нормы ' + fmt(dd.norm) + ' ' + u + ' * ' + fmt(dd.baseTariff) +
+      ' ₽ + расход сверх нормы * ' + fmt(dd.overTariff) + ' ₽' +
+      (dd.overSet ? '.' : ' (тариф сверх соцнормы не задан — по основному тарифу).')
+    : '- Сумма за месяц = расход * тариф.');
+  lines.push('- Итого — сумма по месяцам выбранного периода.');
+  return lines.join('\n');
+}
+function reportHtml(d){
+  const dd = reportData(d);
+  if (!dd.rows.length) return null;
+  const e2 = v => String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const s = dd.s, u = unitOf(d);
+  let trs = '';
+  dd.rows.forEach(r => {
+    trs += '<tr>' +
+      '<td>' + r.date.split('-').reverse().join('.') + '</td>' +
+      '<td>' + r.period.split('-').reverse().join('.') + '</td>' +
+      '<td>' + fmt(r.show) + '</td>' +
+      '<td>' + (r.cons === null ? '—' : fmt(r.cons)) + '</td>' +
+      '<td>' + e2(r.tariffText) + '</td>' +
+      '<td>' + (r.cons === null ? '—' : fmt(r.sum)) + '</td></tr>';
+  });
+  const per = 'Период: с ' + dd.rows[0].date.split('-').reverse().join('.') +
+    ' по ' + dd.rows[dd.rows.length - 1].date.split('-').reverse().join('.');
+  const info = [
+    'Прибор: ' + e2(d.name),
+    s.name ? 'Плательщик: ' + e2(s.name) : '',
+    s.acc ? 'Лицевой счёт: ' + e2(s.acc) : '',
+    s.meter ? '№ счётчика: ' + e2(s.meter) : '',
+    s.tariff ? 'Тариф: ' + fmt(s.tariff) + ' ₽/' + u : '',
+    dd.norm > 0 ? 'Соцнорма: ' + fmt(dd.norm) + ' ' + u + '/мес' : '',
+    dd.norm > 0 && dd.overSet ? 'Тариф сверх соцнормы: ' + fmt(dd.overTariff) + ' ₽/' + u : ''
+  ].filter(Boolean).map(x => '<p>' + x + '</p>').join('');
+  let dist = '';
+  if (dd.norm > 0) {
+    dist += '<h2>Распределение по соцнорме</h2>' +
+      '<table><thead><tr><th>Статья</th><th>Расход, ' + u + '</th><th>Тариф, ₽/' + u + '</th><th>Сумма, ₽</th></tr></thead><tbody>' +
+      '<tr><td>В пределах соцнормы (' + fmt(dd.norm) + ' ' + u + '/мес)</td><td>' + fmt(dd.totalWithin) + '</td><td>' +
+      fmt(dd.baseTariff) + '</td><td>' + fmt(dd.totalWithin * dd.baseTariff) + '</td></tr>' +
+      '<tr><td>Сверх соцнормы</td><td>' + fmt(dd.totalOver) + '</td><td>' + fmt(dd.overTariff) + (dd.overSet ? '' : ' *') +
+      '</td><td>' + fmt(dd.totalOver * dd.overTariff) + '</td></tr>' +
+      '<tr class="total"><td>Итого</td><td>' + fmt(dd.totalCons) + '</td><td></td><td>' + fmt(dd.totalSum) + '</td></tr>' +
+      '</tbody></table>';
+    if (!dd.overSet && dd.totalOver > 0)
+      dist += '<p class="note">* Тариф сверх соцнормы не задан — превышение посчитано по основному тарифу ' +
+        fmt(dd.baseTariff) + ' ₽/' + u + '.</p>';
+  }
+  const how = '<h2>Как считается</h2><ul>' +
+    '<li>Показание в отчёте — скорректированное: реальное + коррекция (если включена).</li>' +
+    '<li>Расход за месяц = показание месяца − показание предыдущего месяца.</li>' +
+    (dd.norm > 0
+      ? '<li>Сумма за месяц = расход в пределах нормы (' + fmt(dd.norm) + ' ' + u + '/мес) × ' + fmt(dd.baseTariff) +
+        ' ₽ + расход сверх нормы × ' + fmt(dd.overTariff) + ' ₽' +
+        (dd.overSet ? '.' : ' (тариф сверх соцнормы не задан — по основному тарифу).') + '</li>'
+      : '<li>Сумма за месяц = расход × тариф.</li>') +
+    '<li>Итого — сумма по месяцам выбранного периода.</li></ul>';
+  return '<!DOCTYPE html>\n<html lang="ru"><head><meta charset="utf-8">' +
+    '<title>Отчёт о показаниях — ' + e2(d.name) + '</title>' +
+    '<style>' +
+    'body{font-family:Arial,Helvetica,sans-serif;margin:24px;color:#222}' +
+    'h1{font-size:20px;margin:0 0 4px}' +
+    '.per{color:#555;margin:0 0 12px}' +
+    '.info p{margin:2px 0}' +
+    'h2{font-size:16px;margin:22px 0 8px;color:#1a3c6e}' +
+    'ul{margin:0;padding-left:20px}ul li{margin:4px 0;text-align:left}' +
+    '.note{font-size:13px;color:#666;margin-top:6px;text-align:left}' +
+    '.bar{margin:0 0 16px;display:flex;gap:8px}' +
+    '.bar button{padding:8px 16px;border:1px solid #4a90d9;background:#4a90d9;color:#fff;' +
+    'border-radius:6px;font-size:14px;cursor:pointer}' +
+    '.bar button.sec{background:#fff;color:#4a90d9}' +
+    'table{border-collapse:collapse;width:100%;font-size:14px}' +
+    'th,td{border:1px solid #999;padding:6px 10px;text-align:right}' +
+    'th{background:#eef4fb;text-align:center}' +
+    'td:first-child,td:nth-child(2),th:first-child,th:nth-child(2){text-align:center}' +
+    'tr.total td{font-weight:bold;background:#f5f5f5}' +
+    '@media print{.bar{display:none}body{margin:0}}' +
+    '</style></head><body>' +
+    '<div class="bar">' +
+    '<button onclick="window.print()">Печать</button>' +
+    '<button class="sec" onclick="saveRep()">Сохранить</button>' +
+    '</div>' +
+    '<h1>Отчёт о показаниях прибора учёта</h1>' +
+    '<p class="per">' + per + '</p>' +
+    (info ? '<div class="info">' + info + '</div>' : '') +
+    '<table><thead><tr>' +
+    '<th>Дата</th><th>Период</th><th>Показание, ' + u + '</th><th>Расход, ' + u + '</th>' +
+    '<th>Тариф, ₽/' + u + '</th><th>Сумма, ₽</th>' +
+    '</tr></thead><tbody>' + trs +
+    '<tr class="total"><td colspan="4">Итого</td>' +
+    '<td></td><td>' + fmt(dd.totalSum) + '</td></tr>' +
+    '</tbody></table>' +
+    dist + how +
+    '<scr' + 'ipt>function saveRep(){' +
+    'var a=document.createElement("a");a.href=location.href;' +
+    'a.download="otchet_pribora.html";a.click();}</scr' + 'ipt>' +
+    '</body></html>';
+}
+function wireReport(d){
+  $('repView').addEventListener('click', () => {
+    const h = reportHtml(d);
+    if (!h) { alert('За выбранный период нет данных'); return; }
+    const url = URL.createObjectURL(new Blob([h], { type: 'text/html;charset=utf-8' }));
+    window.open(url, '_blank');
+  });
+  $('repMail').addEventListener('click', () => {
+    const t = reportText(d);
+    if (!t) { alert('За выбранный период нет данных'); return; }
+    const to = [d.settings.mail1, d.settings.mail2].filter(Boolean).join(',');
+    if (!to) { alert('Заполните хотя бы один email в настройках'); return; }
+    location.href = 'mailto:' + to +
+      '?subject=' + encodeURIComponent('Показания: ' + d.name) +
+      '&body=' + encodeURIComponent(t);
+  });
+  $('repCopy').addEventListener('click', async () => {
+    const t = reportText(d);
+    if (!t) { alert('За выбранный период нет данных'); return; }
+    try { await navigator.clipboard.writeText(t); }
+    catch(e){
+      const ta = document.createElement('textarea'); ta.value = t;
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+  });
+}
+
+/* ================= старт ================= */
+loadStore();
+setDevices(parseJsonDevices(DEMO_TEXT), true);
+wirePhotoModal();
+renderNav();
+viewHome();
+loadFromFiles();
+</script>
+</body>
+</html>
