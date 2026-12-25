@@ -209,7 +209,12 @@ async function openPerson(dir) {
   try {
     currentPerson = dir.name; currentDate = null;
     const items = (await fetchFolder(url, dir.path)).filter(i => i.type === 'dir');
-    screen = 'person';
+   
+     // --- ДОБАВЛЕНО: Сортировка по имени папки (дате) от новых к старым ---
+    items.sort((a, b) => b.name.localeCompare(a.name)); 
+    // ---------------------------------------------------------------------
+
+     screen = 'person';
     showFolders(items, 'выберите дату');
   } catch (e) {
     document.getElementById('status').textContent = 'Ошибка: ' + e.message;
@@ -241,6 +246,10 @@ async function openFolder(dir) {
     }
     document.getElementById('status').textContent = `Файлов: ${media.length}`;
 
+  // --- ДОБАВЛЕНО: Сортировка файлов по времени изменения (от новых к старым) ---
+    media.sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime());
+    // -----------------------------------------------------------------------------
+     
     media.forEach(item => {
       item.info = parseName(item.name);
       item.person = currentPerson;
