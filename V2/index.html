@@ -318,9 +318,10 @@ async function loadFromYadiskFolder(url){
   return out;
 }
 /* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
+/* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
 function normPhotoName(s){
   try { s = decodeURIComponent(String(s || '')); } catch(e) {}
-  return String(s).trim().toLowerCase().replace(/^.*[\\\\/]/, '');
+  return String(s).trim().toLowerCase().replace(/^.*[\\\\]/, '');
 }
 async function yadiskDownloadByPath(base, path){
   const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
@@ -371,6 +372,7 @@ async function yadiskDirectImage(ref, base){
   }
   throw (directErr || new Error('файл не найден'));
 }
+
 /* ================= загрузка из источников ================= */
 async function loadFromFiles(){
   const files = [];
