@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>Учёт показаний — приборы</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
@@ -334,12 +335,12 @@ async function yadiskDownloadByPath(base, path){
 }
 /* просмотр содержимого публичной папки (как fetchFolder) */
 async function fetchFolder(base, path){
-  const params = new URLSearchParams({ public_key: base, limit: '200', preview_size: 'M', preview_crop: 'true' });
-  if (path) params.set('path', path);
-  const resp = await fetch('https://cloud-api.yandex.net/v1/disk/public/resources?' + params,
-    { referrerPolicy: 'no-referrer' });
-  if (!resp.ok) throw new Error('HTTP ' + resp.status);
-  const meta = await resp.json();
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
+    encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '') +
+    '&limit=200&preview_size=M&preview_crop=true';
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const meta = await r.json();
   return (meta._embedded && meta._embedded.items) || [];
 }
 /* рекурсивный поиск файла по имени в папке (до 3 уровней вложенности) */
@@ -496,6 +497,13 @@ async function openPhoto(rec, devName, base){
   const img = document.createElement('img');
   img.alt = 'Фото показания';
   img.style.marginTop = '10px';
+  img.referrerPolicy = 'no-referrer';
+  img.onerror = function(){
+    const err = document.createElement('div');
+    err.className = 'merr';
+    err.textContent = 'Ссылку на фото Диск отдал, но браузер не смог её отобразить. Попробуйте ещё раз позже.';
+    body.appendChild(err);
+  };
   body.appendChild(img);
 
   bg.classList.add('open');
@@ -822,13 +830,6 @@ function renderStats(d){
 }
 
 /* ---- настройки ---- */
-function splitDevName(nameEl, meterEl){
-  const v = nameEl.value, i = v.indexOf('\u2116');
-  if (i > 0){
-    nameEl.value = v.slice(0, i).trim();
-    meterEl.value = v.slice(i + 1).trim();
-  }
-}
 function fillSettings(d){
   const s = d.settings;
   $('setDevName').value = d.name;
@@ -837,15 +838,17 @@ function fillSettings(d){
   $('setTariff').value = s.tariff ?? ''; $('setNorm').value = s.norm ?? '';
   $('setNormTariff').value = s.normTariff ?? ''; $('setDay').value = s.day || '';
   $('setMail1').value = s.mail1 || ''; $('setMail2').value = s.mail2 || '';
-  splitDevName($('setDevName'), $('setMeter'));
 }
 function wireSettings(d){
   fillSettings(d);
-  const devNameEl = $('setDevName'), meterEl = $('setMeter');
-  devNameEl.addEventListener('input', e => {
-    if (e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') splitDevName(devNameEl, meterEl);
+  $('setDevName').addEventListener('input', e => {
+    const v = e.target.value;
+    const i = v.indexOf('№');
+    if (i >= 0) {
+      e.target.value = v.slice(0, i).trim();
+      $('setMeter').value = v.slice(i + 1).trim();
+    }
   });
-  devNameEl.addEventListener('change', () => splitDevName(devNameEl, meterEl));
   $('set').addEventListener('submit', e => {
     e.preventDefault();
     const s = d.settings;
@@ -1017,7 +1020,8 @@ function reportHtml(d){
       '<table><thead><tr><th>Статья</th><th>Расход, ' + u + '</th><th>Тариф, ₽/' + u + '</th><th>Сумма, ₽</th></tr></thead><tbody>' +
       '<tr><td>В пределах соцнормы (' + fmt(dd.norm) + ' ' + u + '/мес)</td><td>' + fmt(dd.totalWithin) + '</td><td>' +
       fmt(dd.baseTariff) + '</td><td>' + fmt(dd.totalWithin * dd.baseTariff) + '</td></tr>' +
-      '<tr><td>Сверх соцнормы</td><td>' + fmt(dd.totalOver) + '</td><td>' + fmt(dd.overTariff) + (dd.overSet ? '' : ' *') +
+      '<tr><td>Сверх соцнормы</td><td>' + fmt(dd.totalOver) + '</td><td>' +
+      fmt(dd.overTariff) + (dd.overSet ? '' : ' *') +
       '</td><td>' + fmt(dd.totalOver * dd.overTariff) + '</td></tr>' +
       '<tr class="total"><td>Итого</td><td>' + fmt(dd.totalCons) + '</td><td></td><td>' + fmt(dd.totalSum) + '</td></tr>' +
       '</tbody></table>';
@@ -1112,4 +1116,5 @@ loadFromFiles();
 </script>
 </body>
 </html>
+
 
