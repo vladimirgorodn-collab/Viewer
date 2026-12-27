@@ -318,66 +318,59 @@ async function loadFromYadiskFolder(url){
   return out;
 }
 /* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
-async function yadiskDirectImage(ref, base){
-  let api;
-  if (/^https?:/i.test(ref)) {
-    api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
-      encodeURIComponent(ref);
-  } else {
-    api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
-      encodeURIComponent(base || DATA_URLS[0]) + '&path=' + encodeURIComponent(ref);
-  }
-  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+function normPhotoName(s){
+  try { s = decodeURIComponent(String(s || '')); } catch(e) {}
+  return String(s).trim().toLowerCase().replace(/^.*[\\\\/]/, '');
+}
+async function yadiskDownloadByPath(base, path){
+  const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+    encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '');
+  const r = await fetch(dlApi, { referrerPolicy: 'no-referrer' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const meta = await r.json();
   if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
   return meta.href;
 }
-
-/* просмотр содержимого публичной папки */
-async function fetchFolder(url, path) {
-  const params = new URLSearchParams({ public_key: url, limit: '200', preview_size: 'M', preview_crop: 'true' });
-  if (path) params.set('path', path);
-  const resp = await fetch('https://cloud-api.yandex.net/v1/disk/public/resources?' + params, { referrerPolicy: 'no-referrer' });
-  if (!resp.ok) {
-    let msg = '';
-    try { msg = (await resp.json()).message || ''; } catch (e) {}
-    throw new Error('HTTP ' + resp.status + ' ' + msg);
-  }
-  const j = await resp.json();
-  return (j._embedded && j._embedded.items) ? j._embedded.items : [];
+/* просмотр содержимого публичной папки (как fetchFolder) */
+async function fetchFolder(base, path){
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
+    encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '') +
+    '&limit=200&preview_size=M&preview_crop=true';
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const meta = await r.json();
+  return (meta._embedded && meta._embedded.items) || [];
 }
-/* запасной поиск фото по имени в опубликованной папке (до 3 уровней) */
-async function yadiskPhotoByName(ref, base){
-  const url = base || DATA_URLS[0];
-  const name = decodeURIComponent(String(ref).split('/').pop()).toLowerCase();
-  const stem = name.replace(/\.[^.]*$/, '');
-  let found = null;
-  async function walk(path, depth){
-    if (found || depth > 3) return;
-    const items = await fetchFolder(url, path);
-    for (const it of items) {
-      if (found) return;
-      if (it.type === 'dir') {
-        await walk(it.path, depth + 1);
-      } else {
-        const n = decodeURIComponent((it.name || '')).toLowerCase();
-        const st = n.replace(/\.[^.]*$/, '');
-        if (n === name || (stem && st === stem)) { found = it.path; return; }
-      }
+/* рекурсивный поиск файла по имени в папке (до 3 уровней вложенности) */
+async function findPhotoInFolder(base, path, name, depth){
+  if (depth > 3) return null;
+  let items = [];
+  try { items = await fetchFolder(base, path); } catch(e) { return null; }
+  for (const it of items) {
+    if (it.type === 'file' && normPhotoName(it.name) === name) return it.path;
+  }
+  for (const it of items) {
+    if (it.type === 'dir') {
+      const found = await findPhotoInFolder(base, it.path, name, depth + 1);
+      if (found) return found;
     }
   }
-  await walk('', 0);
-  if (!found) throw new Error('файл "' + name + '" не найден в опубликованной папке');
-  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
-    encodeURIComponent(url) + '&path=' + encodeURIComponent(found);
-  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
-  if (!r.ok) throw new Error('HTTP ' + r.status + ' при получении ссылки на найденный файл');
-  const meta = await r.json();
-  if (!meta.href) throw new Error(meta.description || 'нет ссылки на найденный файл');
-  return meta.href;
+  return null;
 }
-
+async function yadiskDirectImage(ref, base){
+  const root = base || DATA_URLS[0];
+  let directErr = null;
+  if (/^https?:/i.test(ref)) {
+    try { return await yadiskDownloadByPath(ref, ''); } catch(e) { directErr = e; }
+  }
+  try { return await yadiskDownloadByPath(root, ref); } catch(e) { directErr = directErr || e; }
+  const fname = normPhotoName(ref);
+  if (fname) {
+    const found = await findPhotoInFolder(root, '', fname, 0);
+    if (found) return await yadiskDownloadByPath(root, found);
+  }
+  throw (directErr || new Error('файл не найден'));
+}
 /* ================= загрузка из источников ================= */
 async function loadFromFiles(){
   const files = [];
@@ -518,7 +511,6 @@ async function openPhoto(rec, devName, base){
 
   bg.classList.add('open');
 
-  let lastErr = null;
   try {
     let direct = photoCache[rec.url];
     if (!direct) {
@@ -526,17 +518,11 @@ async function openPhoto(rec, devName, base){
       photoCache[rec.url] = direct;
     }
     img.src = direct;
-    return;
-  } catch (e) { lastErr = e; }
-  try {
-    const byName = await yadiskPhotoByName(rec.url, base);
-    photoCache[rec.url] = byName;
-    img.src = byName;
-  } catch (e2) {
+  } catch (e) {
     const err = document.createElement('div');
     err.className = 'merr';
-    err.textContent = 'Фото не открылось. Поиск по папке: ' + e2.message +
-      '. Прямая ссылка: ' + (lastErr ? lastErr.message : 'неизвестно');
+    err.textContent = 'Не удалось загрузить фото напрямую (' + e.message +
+      '). Повторите попытку позже.';
     body.appendChild(err);
   }
 }
@@ -1120,4 +1106,3 @@ loadFromFiles();
 </script>
 </body>
 </html>
-
