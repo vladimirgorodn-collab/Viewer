@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Учёт показаний — приборы 9</title>
+<title>Учёт показаний — приборы</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
@@ -321,7 +321,7 @@ async function loadFromYadiskFolder(url){
 /* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
 function normPhotoName(s){
   try { s = decodeURIComponent(String(s || '')); } catch(e) {}
-  return String(s).trim().toLowerCase().replace(/^.*[\\\\/]/, '');
+  return String(s).trim().toLowerCase().replace(/^.*[\\/]/, '');
 }
 async function yadiskDownloadByPath(base, path){
   const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
@@ -332,15 +332,17 @@ async function yadiskDownloadByPath(base, path){
   if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
   return meta.href;
 }
+/* просмотр содержимого публичной папки (как fetchFolder) */
 async function fetchFolder(base, path){
-  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
-    encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '') +
-    '&limit=200&preview_size=M&preview_crop=true';
-  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const meta = await r.json();
+  const params = new URLSearchParams({ public_key: base, limit: '200', preview_size: 'M', preview_crop: 'true' });
+  if (path) params.set('path', path);
+  const resp = await fetch('https://cloud-api.yandex.net/v1/disk/public/resources?' + params,
+    { referrerPolicy: 'no-referrer' });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const meta = await resp.json();
   return (meta._embedded && meta._embedded.items) || [];
 }
+/* рекурсивный поиск файла по имени в папке (до 3 уровней вложенности) */
 async function findPhotoInFolder(base, path, name, depth){
   if (depth > 3) return null;
   let items = [];
@@ -370,6 +372,7 @@ async function yadiskDirectImage(ref, base){
   }
   throw (directErr || new Error('файл не найден'));
 }
+
 /* ================= загрузка из источников ================= */
 async function loadFromFiles(){
   const files = [];
@@ -1109,3 +1112,4 @@ loadFromFiles();
 </script>
 </body>
 </html>
+
