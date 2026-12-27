@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Учёт показаний — приборы</title>
+<title>Учёт показаний — приборы1</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
@@ -929,7 +929,7 @@ function reportData(d){
     if (norm > 0) {
       const p = r.period;
       if (!(p in monthLeft)) monthLeft[p] = norm;
-      within = Math.min(Math.max(cons, 0), monthLeft[p]);
+      within = Math.min(cons, monthLeft[p]);
       monthLeft[p] -= within;
       over = cons - within;
     } else {
