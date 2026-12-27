@@ -78,7 +78,7 @@ button:active { opacity: .8; }
 </style>
 </head>
 <body>
-<h1>⚡ Учёт показаний приборов77</h1>
+<h1>⚡ Учёт показаний приборов</h1>
 <div class="nav" id="nav"></div>
 <div class="msg" id="loadMsg"></div>
 <div id="view"></div>
@@ -322,7 +322,7 @@ async function loadFromYadiskFolder(url){
 /* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
 function normPhotoName(s){
   try { s = decodeURIComponent(String(s || '')); } catch(e) {}
-  return String(s).trim().toLowerCase().replace(/^.*[\\/]/, '');
+  return String(s).trim().toLowerCase().replace(/^.*[\\\\/]/, '');
 }
 async function yadiskDownloadByPath(base, path){
   const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
@@ -333,7 +333,6 @@ async function yadiskDownloadByPath(base, path){
   if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
   return meta.href;
 }
-/* просмотр содержимого публичной папки (как fetchFolder) */
 async function fetchFolder(base, path){
   const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
     encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '') +
@@ -343,7 +342,6 @@ async function fetchFolder(base, path){
   const meta = await r.json();
   return (meta._embedded && meta._embedded.items) || [];
 }
-/* рекурсивный поиск файла по имени в папке (до 3 уровней вложенности) */
 async function findPhotoInFolder(base, path, name, depth){
   if (depth > 3) return null;
   let items = [];
@@ -373,7 +371,6 @@ async function yadiskDirectImage(ref, base){
   }
   throw (directErr || new Error('файл не найден'));
 }
-
 /* ================= загрузка из источников ================= */
 async function loadFromFiles(){
   const files = [];
@@ -830,6 +827,13 @@ function renderStats(d){
 }
 
 /* ---- настройки ---- */
+function splitDevName(nameEl, meterEl){
+  const v = nameEl.value, i = v.indexOf('\u2116');
+  if (i > 0){
+    nameEl.value = v.slice(0, i).trim();
+    meterEl.value = v.slice(i + 1).trim();
+  }
+}
 function fillSettings(d){
   const s = d.settings;
   $('setDevName').value = d.name;
@@ -838,17 +842,15 @@ function fillSettings(d){
   $('setTariff').value = s.tariff ?? ''; $('setNorm').value = s.norm ?? '';
   $('setNormTariff').value = s.normTariff ?? ''; $('setDay').value = s.day || '';
   $('setMail1').value = s.mail1 || ''; $('setMail2').value = s.mail2 || '';
+  splitDevName($('setDevName'), $('setMeter'));
 }
 function wireSettings(d){
   fillSettings(d);
-  $('setDevName').addEventListener('input', e => {
-    const v = e.target.value;
-    const i = v.indexOf('№');
-    if (i >= 0) {
-      e.target.value = v.slice(0, i).trim();
-      $('setMeter').value = v.slice(i + 1).trim();
-    }
+  const devNameEl = $('setDevName'), meterEl = $('setMeter');
+  devNameEl.addEventListener('input', e => {
+    if (e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') splitDevName(devNameEl, meterEl);
   });
+  devNameEl.addEventListener('change', () => splitDevName(devNameEl, meterEl));
   $('set').addEventListener('submit', e => {
     e.preventDefault();
     const s = d.settings;
@@ -1020,8 +1022,7 @@ function reportHtml(d){
       '<table><thead><tr><th>Статья</th><th>Расход, ' + u + '</th><th>Тариф, ₽/' + u + '</th><th>Сумма, ₽</th></tr></thead><tbody>' +
       '<tr><td>В пределах соцнормы (' + fmt(dd.norm) + ' ' + u + '/мес)</td><td>' + fmt(dd.totalWithin) + '</td><td>' +
       fmt(dd.baseTariff) + '</td><td>' + fmt(dd.totalWithin * dd.baseTariff) + '</td></tr>' +
-      '<tr><td>Сверх соцнормы</td><td>' + fmt(dd.totalOver) + '</td><td>' +
-      fmt(dd.overTariff) + (dd.overSet ? '' : ' *') +
+      '<tr><td>Сверх соцнормы</td><td>' + fmt(dd.totalOver) + '</td><td>' + fmt(dd.overTariff) + (dd.overSet ? '' : ' *') +
       '</td><td>' + fmt(dd.totalOver * dd.overTariff) + '</td></tr>' +
       '<tr class="total"><td>Итого</td><td>' + fmt(dd.totalCons) + '</td><td></td><td>' + fmt(dd.totalSum) + '</td></tr>' +
       '</tbody></table>';
@@ -1116,6 +1117,7 @@ loadFromFiles();
 </script>
 </body>
 </html>
+
 
 
 
