@@ -71,7 +71,8 @@ button:active { opacity: .8; }
 .modal img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px; }
 .modal .mmeta { font-size: 13px; color: #555; margin: 8px 0 0; }
 .modal .merr { color: #c0392b; font-size: 13px; margin-top: 8px; }
-.modal .mlink { display: inline-block; margin-top: 10px; font-size: 13px; color: #1a5cb0; }
+.modal .map-box { margin-top: 12px; border-radius: 6px; overflow: hidden; border: 1px solid #dfe5ee; }
+.modal .map-box iframe, .modal iframe { display: block; width: 100%; border: 0; border-radius: 6px; }
 @media (max-width: 900px){ .right{ flex: 1 1 100%; } }
 </style>
 </head>
@@ -91,12 +92,10 @@ button:active { opacity: .8; }
 
 <script>
 'use strict';
-const LS = 'meterMulti_v5';
+const LS = 'meterMulti_v6';
 
 const DATA_URLS = [
-  'https://disk.yandex.ru/d/Vm7XR1EotJIECw',
-  'https://disk.yandex.ru/d/pgrIO-PRgreMzA',
-  'https://disk.yandex.ru/d/tIow0ybCXod-UQ'
+  'https://disk.yandex.ru/d/htu7CdLWEZqEwA'
 ];
 const LOCAL_FILES = ['показания.txt', 'показания.json', 'pokazaniya.csv'];
 
@@ -107,7 +106,7 @@ const $ = id => document.getElementById(id);
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmt(n){ return n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }); }
 function unitOf(d){ return d.settings.unit || 'кВт·ч'; }
-function corrOf(d, r){ return d.settings.corrOn ? (parseFloat(r.corr) || 0) : 0; }
+function corrOf(d, r){ return 0; }
 function adjOf(d, r){ return r.value + corrOf(d, r); }
 function consArr(d){
   const out = [];
@@ -149,6 +148,12 @@ function normDate(s){
   if (m) return m[3] + '-' + String(m[2]).padStart(2,'0') + '-' + String(m[1]).padStart(2,'0');
   return null;
 }
+/* исполнитель — первый сегмент пути фото: /ФИО/дата/файл.jpg */
+function whoFromUrl(u){
+  const s = String(u || '').trim();
+  if (!s || /^https?:/i.test(s)) return '';
+  return s.replace(/^\/+/, '').split('/')[0] || '';
+}
 function parseRead(arr){
   const recs = [];
   (arr || []).forEach(r => {
@@ -156,12 +161,14 @@ function parseRead(arr){
     const d = normDate(r.date); if (!d) return;
     const val = parseFloat(String(r.value).replace(',', '.'));
     if (!isFinite(val) || val < 0) return;
+    const url = String(r.url || '').trim();
     recs.push({
       date: d, period: d.slice(0,7), value: val,
       corr: parseFloat(r.corr) || 0,
       time: String(r.time || '').trim(),
       pos: String(r.pos || '').trim(),
-      url: String(r.url || '').trim()
+      url: url,
+      who: whoFromUrl(url)
     });
   });
   return recs;
@@ -206,7 +213,7 @@ function parseDataFile(text){
     if (!isFinite(val) || val < 0) return;
     const corr = (cells.length > 2 && cells[2] !== '') ? (parseFloat(String(cells[2]).replace(',', '.')) || 0) : 0;
     recs.push({ date: d, period: d.slice(0,7), value: val, corr: corr,
-      time: tm ? tm[1] : '', pos: '', url: '' });
+      time: tm ? tm[1] : '', pos: '', url: '', who: '' });
   });
   return recs;
 }
@@ -258,6 +265,7 @@ function fetchText(url){
     { cache: 'no-store', referrerPolicy: 'no-referrer' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
 }
 
+/* ================= API Яндекс.Диска ================= */
 async function yadiskMeta(url){
   const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
     encodeURIComponent(url) + '&limit=200';
@@ -272,6 +280,28 @@ async function loadFromYadiskFile(url){
   if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
   return await fetchText(meta.href);
 }
+/* JSON-файлы прямо из корня папки */
+async function loadFromYadiskRootJsons(url){
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
+    encodeURIComponent(url) + '&limit=1000';
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const meta = await r.json();
+  if (!meta || meta.type !== 'dir') throw new Error('не папка');
+  const items = (meta._embedded && meta._embedded.items) || [];
+  const jsons = items.filter(it => it.type === 'file' && /\.json$/i.test(it.name || ''));
+  if (!jsons.length) throw new Error('в корне папки нет файлов .json');
+  const out = [];
+  for (const it of jsons) {
+    const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+      encodeURIComponent(url) + '&path=' + encodeURIComponent(it.path);
+    const dl = await (await fetch(dlApi, { referrerPolicy: 'no-referrer' })).json();
+    if (!dl.href) throw new Error(dl.description || ('нет ссылки на файл ' + it.name));
+    out.push({ name: it.name, text: await fetchText(dl.href) });
+  }
+  return out;
+}
+/* запасной вариант: архив всей папки */
 async function loadFromYadiskFolder(url){
   const meta = await yadiskMeta(url);
   if (!meta || meta.type !== 'dir') throw new Error('не папка');
@@ -288,9 +318,16 @@ async function loadFromYadiskFolder(url){
   for (const n of names) out.push({ name: n, text: await zip.files[n].async('string') });
   return out;
 }
-async function yadiskDirectImage(url){
-  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
-    encodeURIComponent(url);
+/* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
+async function yadiskDirectImage(ref, base){
+  let api;
+  if (/^https?:/i.test(ref)) {
+    api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+      encodeURIComponent(ref);
+  } else {
+    api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+      encodeURIComponent(base || DATA_URLS[0]) + '&path=' + encodeURIComponent(ref);
+  }
   const r = await fetch(api, { referrerPolicy: 'no-referrer' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const meta = await r.json();
@@ -298,58 +335,73 @@ async function yadiskDirectImage(url){
   return meta.href;
 }
 
-/* ================= загрузка из нескольких источников ================= */
+/* ================= загрузка из источников ================= */
 async function loadFromFiles(){
-  const sources = [];
+  const files = [];
   const errors = [];
 
   for (let i = 0; i < DATA_URLS.length; i++) {
     const url = DATA_URLS[i];
-    const num = i + 1;
-    const tag = String(num);
+    let ok = false;
     try {
+      /* основной путь: JSON-файлы из корня папки */
+      const arr = await loadFromYadiskRootJsons(url);
+      arr.forEach(f => files.push({ text: f.text, source: url }));
+      ok = true;
+    } catch (e) {
+      errors.push('папка ' + (i + 1) + ' (' + url + ') — ' + e.message);
       try {
         const t = await loadFromYadiskFile(url);
-        sources.push({ label: tag, num: num, text: t });
+        files.push({ text: t, source: url });
+        ok = true;
       } catch (e1) {
-        const arr = await loadFromYadiskFolder(url);
-        arr.forEach((f, j) => sources.push({ label: tag, num: num, text: f.text, fileName: f.name }));
+        try {
+          const arr = await loadFromYadiskFolder(url);
+          arr.forEach(f => files.push({ text: f.text, source: url }));
+          ok = true;
+        } catch (e2) {
+          errors.push('папка ' + (i + 1) + ' — ' + e2.message);
+        }
       }
-    } catch (e) {
-      errors.push(tag + ' (' + url + ') — ' + e.message);
     }
   }
 
-  if (!sources.length) {
+  if (!files.length) {
     for (const f of LOCAL_FILES) {
       try {
         const t = await fetchText(f);
-        sources.push({ label: 'локальный', num: 1, text: t });
+        files.push({ text: t, source: '' });
         break;
       } catch (e) {}
     }
   }
 
-  if (!sources.length) {
+  if (!files.length) {
     msg('Не удалось прочитать ни один файл показаний. ' +
         (errors.length ? 'Ошибки: ' + errors.join('; ') + '. ' : '') +
         'Проверьте публичные ссылки в DATA_URLS или положите файл показаний рядом со страницей.', 'err');
     return;
   }
 
-  const all = [];
-  sources.forEach(src => {
-    let list = parseJsonDevices(src.text);
+  /* приборы объединяются по типу независимо от исполнителя:
+     исполнитель (ФИО) относится к точке съёма показания, а не к прибору */
+  const byType = {};
+  files.forEach(f => {
+    let list = parseJsonDevices(f.text);
     if (!list.length) {
-      const recs = parseDataFile(src.text);
-      if (recs.length) list.push(makeDevice('Электросчётчик', recs));
+      const recs = parseDataFile(f.text);
+      if (recs.length) list = [makeDevice('Электросчётчик', recs)];
     }
     list.forEach(d => {
-      /* Метка источника: номер с точкой ПЕРЕД названием прибора */
-      d.name = src.num + '.  ' + d.name;
-      all.push(d);
+      if (!byType[d.name]) {
+        d.source = f.source;
+        byType[d.name] = d;
+      } else {
+        byType[d.name].records = dedupe(byType[d.name].records.concat(d.records));
+      }
     });
   });
+  const all = Object.keys(byType).sort((a, b) => a.localeCompare(b, 'ru')).map(k => byType[k]);
 
   if (!all.length) { msg('В файлах не найдено данных приборов.', 'err'); return; }
 
@@ -363,14 +415,32 @@ async function loadFromFiles(){
   });
 
   setDevices(all, false);
-  msg('Приборов — ' + devices.length +
+  msg('Файлов прочитано: ' + files.length + ', приборов — ' + devices.length +
       (errors.length ? '. Ошибки: ' + errors.join('; ') : ''), 'ok');
   rerender();
 }
 
-/* ================= модальное окно фото ================= */
+/* ================= координаты и карта ================= */
+function parseMapPos(pos){
+  const m = String(pos || '').trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*:\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+  if (!isFinite(lat) || !isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return { lat: lat, lon: lon };
+}
+function mapEmbedUrl(p){
+  const ll = p.lon + ',' + p.lat;
+  return 'https://yandex.ru/map-widget/v1/?ll=' + encodeURIComponent(ll) + '&z=17&pt=' + encodeURIComponent(ll);
+}
+function mapLinkUrl(p){
+  const ll = p.lon + ',' + p.lat;
+  return 'https://yandex.ru/maps/?pt=' + encodeURIComponent(ll) + '&z=17';
+}
+
+/* ================= модальное окно фото и карты ================= */
 let photoCache = {};
-async function openPhoto(rec, devName){
+async function openPhoto(rec, devName, base){
   const bg = $('photoModal');
   const title = $('photoTitle');
   const body = $('photoBody');
@@ -381,28 +451,34 @@ async function openPhoto(rec, devName){
   meta.textContent = 'Дата: ' + rec.date.split('-').reverse().join('.') +
     (rec.time ? ' ' + rec.time : '') +
     ' · Показание: ' + fmt(rec.value) +
-    (rec.pos ? ' · Координаты: ' + rec.pos : '');
+    (rec.pos ? ' · Координаты: ' + rec.pos : '') +
+    (rec.who ? ' · Исполнитель: ' + rec.who : '');
   body.appendChild(meta);
-
-  const link = document.createElement('a');
-  link.className = 'mlink';
-  link.href = rec.url;
-  link.target = '_blank';
-  link.rel = 'noopener';
-  link.textContent = 'Открыть оригинал в новой вкладке ↗';
-  body.appendChild(link);
 
   const img = document.createElement('img');
   img.alt = 'Фото показания';
   img.style.marginTop = '10px';
   body.appendChild(img);
 
+  const mp = parseMapPos(rec.pos);
+  if (mp) {
+    const mapBox = document.createElement('div');
+    mapBox.className = 'map-box';
+    const ifr = document.createElement('iframe');
+    ifr.src = mapEmbedUrl(mp);
+    ifr.width = '100%'; ifr.height = '320';
+    ifr.setAttribute('frameborder', '0');
+    ifr.setAttribute('allowfullscreen', '');
+    mapBox.appendChild(ifr);
+    body.appendChild(mapBox);
+  }
+
   bg.classList.add('open');
 
   try {
     let direct = photoCache[rec.url];
     if (!direct) {
-      direct = await yadiskDirectImage(rec.url);
+      direct = await yadiskDirectImage(rec.url, base);
       photoCache[rec.url] = direct;
     }
     img.src = direct;
@@ -410,7 +486,7 @@ async function openPhoto(rec, devName){
     const err = document.createElement('div');
     err.className = 'merr';
     err.textContent = 'Не удалось загрузить фото напрямую (' + e.message +
-      '). Откройте оригинал по ссылке выше.';
+      '). Повторите попытку позже.';
     body.appendChild(err);
   }
 }
@@ -418,6 +494,28 @@ function closePhoto(){
   const bg = $('photoModal');
   bg.classList.remove('open');
   $('photoBody').innerHTML = '';
+}
+function openMap(rec, devName){
+  const p = parseMapPos(rec.pos);
+  if (!p) return;
+  const bg = $('photoModal');
+  $('photoTitle').textContent = 'Карта — ' + devName;
+  const body = $('photoBody');
+  body.innerHTML = '';
+  const meta = document.createElement('div');
+  meta.className = 'mmeta';
+  meta.textContent = 'Дата: ' + rec.date.split('-').reverse().join('.') +
+    (rec.time ? ' ' + rec.time : '') +
+    ' · Координаты: ' + rec.pos;
+  body.appendChild(meta);
+  const ifr = document.createElement('iframe');
+  ifr.src = mapEmbedUrl(p);
+  ifr.width = '100%'; ifr.height = '420';
+  ifr.setAttribute('frameborder', '0');
+  ifr.setAttribute('allowfullscreen', '');
+  ifr.style.marginTop = '10px';
+  body.appendChild(ifr);
+  bg.classList.add('open');
 }
 function wirePhotoModal(){
   $('photoClose').addEventListener('click', closePhoto);
@@ -434,6 +532,9 @@ function killCharts(){
   charts.forEach(c => { try { c.destroy(); } catch(e){} });
   charts = [];
 }
+function shortName(n, max){
+  return n.length > max ? n.slice(0, max - 1) + '…' : n;
+}
 function renderNav(){
   const nav = $('nav'); nav.innerHTML = '';
   const mk = (label, fn, active, title) => {
@@ -447,8 +548,7 @@ function renderNav(){
   };
   mk('🏠 Главная', viewHome, curView === 'home');
   mk('⟳ Обновить данные', () => { msg('Обновление данных…'); loadFromFiles(); });
-  /* полное название прибора на кнопке */
-  devices.forEach((d, i) => mk(d.name, () => viewDevice(i), curView === i, d.name));
+  devices.forEach((d, i) => mk(shortName(d.name, 40), () => viewDevice(i), curView === i, d.name));
 }
 
 /* ================= главная страница ================= */
@@ -531,7 +631,7 @@ function deviceTpl(d, u){
         '<div style="overflow-x:auto">' +
         '<table id="tbl"><thead><tr>' +
           '<th>Дата</th><th>Период</th><th>Показание, ' + u + '</th><th>Корр., ' + u + '</th>' +
-          '<th>Скорр. показание</th><th>Расход, ' + u + '</th><th>Сумма, ₽</th><th>Фото</th><th></th>' +
+          '<th>Скорр. показание</th><th>Расход, ' + u + '</th><th>Сумма, ₽</th><th>Фото</th><th>Карта</th><th>Исполнитель</th>' +
         '</tr></thead><tbody></tbody></table></div>' +
         '<div class="btnrow"><button id="csvBtn">Выгрузить CSV</button></div>' +
       '</div>' +
@@ -559,38 +659,15 @@ function deviceTpl(d, u){
         '</div>' +
       '</div>' +
 
-      '<div class="card sec" id="secCorr">' +
-        '<h2><span class="tri">▸</span>Корректировать показания' +
-          '<input type="checkbox" class="hdr-chk" id="corrChk" title="Включить / выключить коррекцию"></h2>' +
-        '<div class="sec-body">' +
-          '<label>На значение</label>' +
-          '<div style="display:flex;align-items:center;gap:8px">' +
-            '<input type="number" step="0.01" id="corrVal" style="flex:1">' +
-            '<span>' + u + '</span>' +
-          '</div>' +
-          '<div class="msg">Коррекция применяется к каждому месяцу: скорректированное показание = реальное + коррекция. Значение больше 0 — передаём больше реального, меньше 0 — меньше. Галочка в заголовке включает и выключает коррекцию целиком.</div>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card sec" id="secArch">' +
-        '<h2><span class="tri">▸</span>Архив</h2>' +
+      '<div class="card sec" id="secRep">' +
+        '<h2><span class="tri">▸</span>Отчет</h2>' +
         '<div class="sec-body">' +
           '<div class="filterrow">' +
             '<div><label>От</label><input type="month" id="aFrom"></div>' +
             '<div><label>До</label><input type="month" id="aTo"></div>' +
           '</div>' +
           '<div class="btnrow"><button id="resetBtn">Сбросить фильтр</button></div>' +
-          '<div class="msg">Фильтр действует на график и таблицу истории: остаются записи, попавшие в выбранный диапазон месяцев.</div>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card sec" id="secRep">' +
-        '<h2><span class="tri">▸</span>Отчет</h2>' +
-        '<div class="sec-body">' +
-          '<div class="filterrow">' +
-            '<div><label>От</label><input type="month" id="rFrom"></div>' +
-            '<div><label>До</label><input type="month" id="rTo"></div>' +
-          '</div>' +
+          '<div class="msg">Фильтр действует на график и таблицу истории и отчет: остаются записи, попавшие в выбранный диапазон месяцев.</div>' +
           '<div class="btnrow">' +
             '<button class="primary" id="repView">Просмотреть отчет</button>' +
             '<button class="green" id="repMail">Отправить на email</button>' +
@@ -609,7 +686,6 @@ function buildDevicePage(d, idx){
   v.innerHTML = deviceTpl(d, esc(unitOf(d)));
   wireSections(v);
   wireSettings(d);
-  wireCorr(d);
   wireArchive(d);
   wireCsv(d, idx);
   wireReport(d);
@@ -651,25 +727,16 @@ function renderTable(d){
       '<td>' + fmt(cons) + '</td>' +
       '<td>' + fmt(sum) + '</td>' +
       '<td>' + (r.url ? '<a class="photo-link" title="Открыть фото">📷</a>' : '—') + '</td>' +
-      '<td><span class="del" data-i="' + gi + '" title="Удалить">✕</span></td>';
+      '<td>' + (parseMapPos(r.pos) ? '<a class="photo-link map-link" title="Открыть карту">🗺</a>' : '—') + '</td>' +
+      '<td>' + esc(r.who || '—') + '</td>';
     const c = corrOf(d, r);
     if (c > 0) tr.children[4].className = 'corr-up';
     else if (c < 0) tr.children[4].className = 'corr-down';
     const ph = tr.querySelector('.photo-link');
-    if (ph) ph.addEventListener('click', e => { e.stopPropagation(); openPhoto(r, d.name); });
+    if (ph) ph.addEventListener('click', e => { e.stopPropagation(); openPhoto(r, d.name, d.source); });
+    const mp = tr.querySelector('.map-link');
+    if (mp) mp.addEventListener('click', e => { e.stopPropagation(); openMap(r, d.name); });
     tb.appendChild(tr);
-  });
-  tb.querySelectorAll('.del[data-i]').forEach(sp => {
-    sp.addEventListener('click', e => {
-      if (!confirm('Удалить запись?')) return;
-      const i = +e.target.dataset.i;
-      if (i >= 0 && i < d.records.length) {
-        const rec = d.records[i];
-        markDeleted(d, rec);
-        d.records.splice(i, 1);
-        render();
-      }
-    });
   });
 }
 
@@ -712,7 +779,7 @@ function renderChart(d){
       if (!els.length) return;
       const idx = els[0].index;
       const rec = recs[idx];
-      if (rec && rec.url) openPhoto(rec, d.name);
+      if (rec && rec.url) openPhoto(rec, d.name, d.source);
     }
   };
   if (chart) chart.destroy();
@@ -730,6 +797,13 @@ function renderStats(d){
 }
 
 /* ---- настройки ---- */
+function splitDevName(nameEl, meterEl){
+  const v = nameEl.value, i = v.indexOf('\u2116');
+  if (i > 0){
+    nameEl.value = v.slice(0, i).trim();
+    meterEl.value = v.slice(i + 1).trim();
+  }
+}
 function fillSettings(d){
   const s = d.settings;
   $('setDevName').value = d.name;
@@ -738,11 +812,15 @@ function fillSettings(d){
   $('setTariff').value = s.tariff ?? ''; $('setNorm').value = s.norm ?? '';
   $('setNormTariff').value = s.normTariff ?? ''; $('setDay').value = s.day || '';
   $('setMail1').value = s.mail1 || ''; $('setMail2').value = s.mail2 || '';
-  $('corrChk').checked = s.corrOn !== false;
-  $('corrVal').value = s.corr ?? 0;
+  splitDevName($('setDevName'), $('setMeter'));
 }
 function wireSettings(d){
   fillSettings(d);
+  const devNameEl = $('setDevName'), meterEl = $('setMeter');
+  devNameEl.addEventListener('input', e => {
+    if (e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') splitDevName(devNameEl, meterEl);
+  });
+  devNameEl.addEventListener('change', () => splitDevName(devNameEl, meterEl));
   $('set').addEventListener('submit', e => {
     e.preventDefault();
     const s = d.settings;
@@ -764,15 +842,6 @@ function wireSettings(d){
     viewDevice(curIdx);
   });
 }
-/* ---- коррекция ---- */
-function wireCorr(d){
-  $('corrChk').addEventListener('change', e => {
-    d.settings.corrOn = e.target.checked; store.byName[d.name] = d.settings; saveStore(); render();
-  });
-  $('corrVal').addEventListener('change', e => {
-    d.settings.corr = parseFloat(e.target.value) || 0; store.byName[d.name] = d.settings; saveStore(); render();
-  });
-}
 /* ---- архив ---- */
 function wireArchive(d){
   $('aFrom').addEventListener('change', render);
@@ -783,14 +852,16 @@ function wireArchive(d){
 function wireCsv(d, idx){
   $('csvBtn').addEventListener('click', () => {
     const u = unitOf(d);
-    const rows = [['Дата','Время','Период','Показание, ' + u,'Корр., ' + u,'Скорр. показание','Расход, ' + u,'Сумма, ₽','Координаты','Фото']];
+    const rows = [['Дата','Время','Период','Показание, ' + u,'Корр., ' + u,'Скорр. показание','Расход, ' + u,'Сумма, ₽','Координаты','Карта','Исполнитель','Фото']];
     filtered(d).forEach(r => {
       const gi = d.records.indexOf(r);
       const cons = gi > 0 ? r.value - d.records[gi - 1].value : 0;
+      const mpp = parseMapPos(r.pos);
       rows.push([r.date, r.time || '', r.period, r.value, corrOf(d, r), adjOf(d, r), cons,
-        (cons * (parseFloat(d.settings.tariff) || 0)).toFixed(2), r.pos || '', r.url || '']);
+        (cons * (parseFloat(d.settings.tariff) || 0)).toFixed(2), r.pos || '',
+        mpp ? mapLinkUrl(mpp) : '', r.who || '', r.url || '']);
     });
-    const csv = rows.map(rw => rw.join(';')).join('\n');
+    const csv = rows.map(rw => rw.map(c => String(c).replace(/;/g, ',')).join(';')).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
     a.download = 'pokazaniya_' + (idx + 1) + '.csv'; a.click();
@@ -798,7 +869,7 @@ function wireCsv(d, idx){
 }
 /* ---- отчёт ---- */
 function reportData(d){
-  const f = $('rFrom').value, t = $('rTo').value;
+  const f = $('aFrom').value, t = $('aTo').value;
   let recs = d.records;
   if (f) recs = recs.filter(r => r.period >= f);
   if (t) recs = recs.filter(r => r.period <= t);
@@ -809,16 +880,30 @@ function reportData(d){
   const overTariff = overSet ? (parseFloat(s.normTariff) || 0) : baseTariff;
   const rows = [];
   let totalCons = 0, totalSum = 0, totalWithin = 0, totalOver = 0;
+  /* остаток соцнормы по каждому календарному месяцу: норма даётся на месяц один раз */
+  const monthLeft = {};
   recs.forEach(r => {
     const gi = base.indexOf(r);
     const show = adjOf(d, r);
-    const cons = gi > 0 ? show - adjOf(d, base[gi - 1]) : null;
+    const prev = gi > 0 ? base[gi - 1] : null;
+    const cons = prev ? show - adjOf(d, prev) : null;
     let within = 0, over = 0, sum = 0, tariffText = '';
     if (cons !== null) {
-      if (norm > 0) { within = Math.min(cons, norm); over = Math.max(cons - norm, 0); }
-      else { within = cons; over = 0; }
-      sum = within * baseTariff + over * overTariff;
-      tariffText = (norm > 0 && over > 0)
+      /* расход интервала относится к месяцу конечного показания (r.period) */
+      const ym = r.period;
+      if (norm > 0) {
+        if (!(ym in monthLeft)) monthLeft[ym] = norm;
+        within = Math.min(cons, monthLeft[ym]);
+        over = Math.max(cons - within, 0);
+        monthLeft[ym] = Math.round((monthLeft[ym] - within) * 100) / 100;
+        within = Math.round(within * 100) / 100;
+        over = Math.round(over * 100) / 100;
+        sum = within * baseTariff + over * overTariff;
+      } else {
+        within = cons; over = 0;
+        sum = cons * baseTariff;
+      }
+      tariffText = (norm > 0 && within > 0 && over > 0)
         ? fmt(baseTariff) + ' * ' + fmt(within) + ' ' + u + ' + ' + fmt(overTariff) + ' * ' + fmt(over) + ' ' + u
         : fmt(baseTariff) + ' * ' + fmt(cons) + ' ' + u;
       totalCons += cons; totalSum += sum; totalWithin += within; totalOver += over;
@@ -867,10 +952,9 @@ function reportText(d){
   lines.push('');
   lines.push('Как считается:');
   lines.push('- Показание в отчёте — скорректированное: реальное + коррекция (если включена).');
-  lines.push('- Расход за месяц = показание месяца - показание предыдущего месяца.');
+  lines.push('- Расход считается между соседними показаниями и относится к месяцу конечного показания (столбец «Период»).');
   lines.push(dd.norm > 0
-    ? '- Сумма за месяц = расход в пределах нормы ' + fmt(dd.norm) + ' ' + u + ' * ' + fmt(dd.baseTariff) +
-      ' ₽ + расход сверх нормы * ' + fmt(dd.overTariff) + ' ₽' +
+    ? '- Соцнорма ' + fmt(dd.norm) + ' ' + u + ' даётся на каждый календарный месяц один раз: суммарный расход месяца в пределах нормы — по тарифу ' + fmt(dd.baseTariff) + ' ₽/' + u + ', сверх — по ' + fmt(dd.overTariff) + ' ₽/' + u +
       (dd.overSet ? '.' : ' (тариф сверх соцнормы не задан — по основному тарифу).')
     : '- Сумма за месяц = расход * тариф.');
   lines.push('- Итого — сумма по месяцам выбранного периода.');
@@ -918,10 +1002,10 @@ function reportHtml(d){
   }
   const how = '<h2>Как считается</h2><ul>' +
     '<li>Показание в отчёте — скорректированное: реальное + коррекция (если включена).</li>' +
-    '<li>Расход за месяц = показание месяца − показание предыдущего месяца.</li>' +
+    '<li>Расход считается между соседними показаниями и относится к месяцу конечного показания (столбец «Период»).</li>' +
     (dd.norm > 0
-      ? '<li>Сумма за месяц = расход в пределах нормы (' + fmt(dd.norm) + ' ' + u + '/мес) × ' + fmt(dd.baseTariff) +
-        ' ₽ + расход сверх нормы × ' + fmt(dd.overTariff) + ' ₽' +
+      ? '<li>Соцнорма (' + fmt(dd.norm) + ' ' + u + '/мес) даётся на каждый календарный месяц один раз: суммарный расход месяца в пределах нормы — по тарифу ' + fmt(dd.baseTariff) +
+        ' ₽/' + u + ', сверх нормы — по ' + fmt(dd.overTariff) + ' ₽/' + u +
         (dd.overSet ? '.' : ' (тариф сверх соцнормы не задан — по основному тарифу).') + '</li>'
       : '<li>Сумма за месяц = расход × тариф.</li>') +
     '<li>Итого — сумма по месяцам выбранного периода.</li></ul>';
@@ -1003,3 +1087,4 @@ loadFromFiles();
 </script>
 </body>
 </html>
+
