@@ -900,7 +900,7 @@ function wireCsv(d, idx){
 
 /* ---- отчёт ---- */
 function reportData(d){
-  const f = $('rFrom').value, t = $('rTo').value;
+  const f = $('aFrom').value, t = $('aTo').value;
   let recs = d.records;
   if (f) recs = recs.filter(r => r.period >= f);
   if (t) recs = recs.filter(r => r.period <= t);
