@@ -106,8 +106,7 @@ const $ = id => document.getElementById(id);
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmt(n){ return n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }); }
 function unitOf(d){ return d.settings.unit || 'кВт·ч'; }
-function corrOf(d, r){ return 0; }
-function adjOf(d, r){ return r.value + corrOf(d, r); }
+function adjOf(d, r){ return r.value; }
 function consArr(d){
   const out = [];
   for (let i = 1; i < d.records.length; i++) out.push(d.records[i].value - d.records[i-1].value);
@@ -319,58 +318,64 @@ async function loadFromYadiskFolder(url){
   return out;
 }
 /* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
-function normPhotoName(s){
-  try { s = decodeURIComponent(String(s || '')); } catch(e) {}
-  return String(s).trim().toLowerCase().replace(/^.*[\\/]/, '');
-}
-async function yadiskDownloadByPath(base, path){
-  const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
-    encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '');
-  const r = await fetch(dlApi, { referrerPolicy: 'no-referrer' });
+async function yadiskDirectImage(ref, base){
+  let api;
+  if (/^https?:/i.test(ref)) {
+    api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+      encodeURIComponent(ref);
+  } else {
+    api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+      encodeURIComponent(base || DATA_URLS[0]) + '&path=' + encodeURIComponent(ref);
+  }
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const meta = await r.json();
   if (!meta.href) throw new Error(meta.description || 'нет ссылки на скачивание');
   return meta.href;
 }
-/* просмотр содержимого публичной папки (как fetchFolder) */
-async function fetchFolder(base, path){
-  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources?public_key=' +
-    encodeURIComponent(base) + (path ? '&path=' + encodeURIComponent(path) : '') +
-    '&limit=200&preview_size=M&preview_crop=true';
-  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const meta = await r.json();
-  return (meta._embedded && meta._embedded.items) || [];
-}
-/* рекурсивный поиск файла по имени в папке (до 3 уровней вложенности) */
-async function findPhotoInFolder(base, path, name, depth){
-  if (depth > 3) return null;
-  let items = [];
-  try { items = await fetchFolder(base, path); } catch(e) { return null; }
-  for (const it of items) {
-    if (it.type === 'file' && normPhotoName(it.name) === name) return it.path;
+
+/* просмотр содержимого публичной папки */
+async function fetchFolder(url, path) {
+  const params = new URLSearchParams({ public_key: url, limit: '200', preview_size: 'M', preview_crop: 'true' });
+  if (path) params.set('path', path);
+  const resp = await fetch('https://cloud-api.yandex.net/v1/disk/public/resources?' + params, { referrerPolicy: 'no-referrer' });
+  if (!resp.ok) {
+    let msg = '';
+    try { msg = (await resp.json()).message || ''; } catch (e) {}
+    throw new Error('HTTP ' + resp.status + ' ' + msg);
   }
-  for (const it of items) {
-    if (it.type === 'dir') {
-      const found = await findPhotoInFolder(base, it.path, name, depth + 1);
-      if (found) return found;
+  const j = await resp.json();
+  return (j._embedded && j._embedded.items) ? j._embedded.items : [];
+}
+/* запасной поиск фото по имени в опубликованной папке (до 3 уровней) */
+async function yadiskPhotoByName(ref, base){
+  const url = base || DATA_URLS[0];
+  const name = decodeURIComponent(String(ref).split('/').pop()).toLowerCase();
+  const stem = name.replace(/\.[^.]*$/, '');
+  let found = null;
+  async function walk(path, depth){
+    if (found || depth > 3) return;
+    const items = await fetchFolder(url, path);
+    for (const it of items) {
+      if (found) return;
+      if (it.type === 'dir') {
+        await walk(it.path, depth + 1);
+      } else {
+        const n = decodeURIComponent((it.name || '')).toLowerCase();
+        const st = n.replace(/\.[^.]*$/, '');
+        if (n === name || (stem && st === stem)) { found = it.path; return; }
+      }
     }
   }
-  return null;
-}
-async function yadiskDirectImage(ref, base){
-  const root = base || DATA_URLS[0];
-  let directErr = null;
-  if (/^https?:/i.test(ref)) {
-    try { return await yadiskDownloadByPath(ref, ''); } catch(e) { directErr = e; }
-  }
-  try { return await yadiskDownloadByPath(root, ref); } catch(e) { directErr = directErr || e; }
-  const fname = normPhotoName(ref);
-  if (fname) {
-    const found = await findPhotoInFolder(root, '', fname, 0);
-    if (found) return await yadiskDownloadByPath(root, found);
-  }
-  throw (directErr || new Error('файл не найден'));
+  await walk('', 0);
+  if (!found) throw new Error('файл "' + name + '" не найден в опубликованной папке');
+  const api = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
+    encodeURIComponent(url) + '&path=' + encodeURIComponent(found);
+  const r = await fetch(api, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' при получении ссылки на найденный файл');
+  const meta = await r.json();
+  if (!meta.href) throw new Error(meta.description || 'нет ссылки на найденный файл');
+  return meta.href;
 }
 
 /* ================= загрузка из источников ================= */
@@ -513,6 +518,7 @@ async function openPhoto(rec, devName, base){
 
   bg.classList.add('open');
 
+  let lastErr = null;
   try {
     let direct = photoCache[rec.url];
     if (!direct) {
@@ -520,11 +526,17 @@ async function openPhoto(rec, devName, base){
       photoCache[rec.url] = direct;
     }
     img.src = direct;
-  } catch (e) {
+    return;
+  } catch (e) { lastErr = e; }
+  try {
+    const byName = await yadiskPhotoByName(rec.url, base);
+    photoCache[rec.url] = byName;
+    img.src = byName;
+  } catch (e2) {
     const err = document.createElement('div');
     err.className = 'merr';
-    err.textContent = 'Не удалось загрузить фото напрямую (' + e.message +
-      '). Повторите попытку позже.';
+    err.textContent = 'Фото не открылось. Поиск по папке: ' + e2.message +
+      '. Прямая ссылка: ' + (lastErr ? lastErr.message : 'неизвестно');
     body.appendChild(err);
   }
 }
@@ -668,8 +680,7 @@ function deviceTpl(d, u){
         '<h2>История показаний</h2>' +
         '<div style="overflow-x:auto">' +
         '<table id="tbl"><thead><tr>' +
-          '<th>Дата</th><th>Период</th><th>Показание, ' + u + '</th><th>Корр., ' + u + '</th>' +
-          '<th>Скорр. показание</th><th>Расход, ' + u + '</th><th>Сумма, ₽</th><th>Фото</th><th>Карта</th><th>Исполнитель</th>' +
+          '<th>Дата</th><th>Период</th><th>Показание, ' + u + '</th><th>Расход, ' + u + '</th><th>Сумма, ₽</th><th>Фото</th><th>Карта</th><th>Исполнитель</th>' +
         '</tr></thead><tbody></tbody></table></div>' +
         '<div class="btnrow"><button id="csvBtn">Выгрузить CSV</button></div>' +
       '</div>' +
@@ -711,7 +722,7 @@ function deviceTpl(d, u){
             '<button class="green" id="repMail">Отправить на email</button>' +
             '<button id="repCopy">Копировать текст</button>' +
           '</div>' +
-          '<div class="msg">Отчёт формируется по реальным и скорректированным показаниям за выбранный период и открывается в отдельном окне — там его можно сохранить в файл .html и распечатать.</div>' +
+          '<div class="msg">Отчёт формируется по реальным показаниям за выбранный период и открывается в отдельном окне — там его можно сохранить в файл .html и распечатать.</div>' +
         '</div>' +
       '</div>' +
 
@@ -752,7 +763,6 @@ function renderTable(d){
   filtered(d).forEach(r => {
     const gi = d.records.indexOf(r);
     const cons = gi > 0 ? r.value - d.records[gi - 1].value : 0;
-    const adj = adjOf(d, r);
     const sum = cons * (parseFloat(d.settings.tariff) || 0);
     const dt = r.date.split('-').reverse().join('.') + (r.time ? ' ' + r.time : '');
     const tr = document.createElement('tr');
@@ -760,16 +770,11 @@ function renderTable(d){
       '<td>' + dt + '</td>' +
       '<td>' + r.period.split('-').reverse().join('.') + '</td>' +
       '<td>' + fmt(r.value) + '</td>' +
-      '<td>' + (corrOf(d, r) > 0 ? '+' : '') + fmt(corrOf(d, r)) + '</td>' +
-      '<td>' + fmt(adj) + '</td>' +
       '<td>' + fmt(cons) + '</td>' +
       '<td>' + fmt(sum) + '</td>' +
       '<td>' + (r.url ? '<a class="photo-link" title="Открыть фото">📷</a>' : '—') + '</td>' +
       '<td>' + (parseMapPos(r.pos) ? '<a class="photo-link map-link" title="Открыть карту">🗺</a>' : '—') + '</td>' +
       '<td>' + esc(r.who || '—') + '</td>';
-    const c = corrOf(d, r);
-    if (c > 0) tr.children[4].className = 'corr-up';
-    else if (c < 0) tr.children[4].className = 'corr-down';
     const ph = tr.querySelector('.photo-link');
     if (ph) ph.addEventListener('click', e => { e.stopPropagation(); openPhoto(r, d.name, d.source); });
     const mp = tr.querySelector('.map-link');
@@ -848,11 +853,8 @@ function wireSettings(d){
   fillSettings(d);
   $('setDevName').addEventListener('input', e => {
     const v = e.target.value;
-    const i = v.indexOf('№');
-    if (i >= 0) {
-      e.target.value = v.slice(0, i).trim();
-      $('setMeter').value = v.slice(i + 1).trim();
-    }
+    const p = v.indexOf('№');
+    if (p >= 0) $('setMeter').value = v.slice(p + 1).trim();
   });
   $('set').addEventListener('submit', e => {
     e.preventDefault();
@@ -885,12 +887,12 @@ function wireArchive(d){
 function wireCsv(d, idx){
   $('csvBtn').addEventListener('click', () => {
     const u = unitOf(d);
-    const rows = [['Дата','Время','Период','Показание, ' + u,'Корр., ' + u,'Скорр. показание','Расход, ' + u,'Сумма, ₽','Координаты','Карта','Исполнитель','Фото']];
+    const rows = [['Дата','Время','Период','Показание, ' + u,'Расход, ' + u,'Сумма, ₽','Координаты','Карта','Исполнитель','Фото']];
     filtered(d).forEach(r => {
       const gi = d.records.indexOf(r);
       const cons = gi > 0 ? r.value - d.records[gi - 1].value : 0;
       const mpp = parseMapPos(r.pos);
-      rows.push([r.date, r.time || '', r.period, r.value, corrOf(d, r), adjOf(d, r), cons,
+      rows.push([r.date, r.time || '', r.period, r.value, cons,
         (cons * (parseFloat(d.settings.tariff) || 0)).toFixed(2), r.pos || '',
         mpp ? mapLinkUrl(mpp) : '', r.who || '', r.url || '']);
     });
@@ -902,7 +904,7 @@ function wireCsv(d, idx){
 }
 /* ---- отчёт ---- */
 function reportData(d){
-  const f = $('aFrom').value, t = $('aTo').value;
+  const f = $('aFrom') ? $('aFrom').value : '', t = $('aTo') ? $('aTo').value : '';
   let recs = d.records;
   if (f) recs = recs.filter(r => r.period >= f);
   if (t) recs = recs.filter(r => r.period <= t);
@@ -984,7 +986,6 @@ function reportText(d){
   }
   lines.push('');
   lines.push('Как считается:');
-  lines.push('- Показание в отчёте — скорректированное: реальное + коррекция (если включена).');
   lines.push('- Расход считается между соседними показаниями и относится к месяцу конечного показания (столбец «Период»).');
   lines.push(dd.norm > 0
     ? '- Соцнорма ' + fmt(dd.norm) + ' ' + u + ' даётся на каждый календарный месяц один раз: суммарный расход месяца в пределах нормы — по тарифу ' + fmt(dd.baseTariff) + ' ₽/' + u + ', сверх — по ' + fmt(dd.overTariff) + ' ₽/' + u +
@@ -1034,7 +1035,6 @@ function reportHtml(d){
         fmt(dd.baseTariff) + ' ₽/' + u + '.</p>';
   }
   const how = '<h2>Как считается</h2><ul>' +
-    '<li>Показание в отчёте — скорректированное: реальное + коррекция (если включена).</li>' +
     '<li>Расход считается между соседними показаниями и относится к месяцу конечного показания (столбец «Период»).</li>' +
     (dd.norm > 0
       ? '<li>Соцнорма (' + fmt(dd.norm) + ' ' + u + '/мес) даётся на каждый календарный месяц один раз: суммарный расход месяца в пределах нормы — по тарифу ' + fmt(dd.baseTariff) +
@@ -1120,3 +1120,4 @@ loadFromFiles();
 </script>
 </body>
 </html>
+
