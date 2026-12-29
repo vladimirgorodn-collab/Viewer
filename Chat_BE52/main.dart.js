@@ -44496,7 +44496,7 @@ d=A.bp(J.bm(n.a,"organization"))
 m=d==null?"\u0411\u0438\u0437\u043d\u0435\u0441 \u044d\u043a\u0441\u043f\u0435\u0440\u0442":d
 l=A.is(2,m,B.N,!1)
 k=A.is(2,o.f,B.N,!1)
-j="/api/ControlRoom/hs/CR/\u0411\u0438\u0437\u043d\u0435\u0441\u042d\u043a\u0441\u043f\u0435\u0440\u0442/"+A.k(l)+"/"+A.k(k)
+j="/api/ControlRoom/hs/CR/\u0411\u0438\u0437\u043d\u0435\u0441\u042d\u043a\u0441\u043f\u0435\u0440\u0442/"+A.k(l)+"/"+A.k(k)+"?userKod=0"
 i=A.Kh(null)
 h="User:gunykE0!^&"
 c=B.bc.c6(h)
