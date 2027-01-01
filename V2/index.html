@@ -116,7 +116,7 @@ function consArr(d){
 }
 function defaultSettings(){
   return { name:'', acc:'', meter:'', tariff:0, day:25, norm:0, normTariff:'',
-    mail1:'', mail2:'', corr:0, corrOn:true, unit:'' };
+    mail1:'', mail2:'', corr:0, corrOn:true, unit:'', devName:'' };
 }
 function loadStore(){
   try { const s = JSON.parse(localStorage.getItem(LS)); if (s && s.byName) store = { byName: s.byName, del: s.del || {} }; }
@@ -133,12 +133,29 @@ function settingsFor(name){
 }
 function recKey(r){ return r.date + '|' + (r.time || ''); }
 function markDeleted(d, rec){
-  if (!store.del[d.name]) store.del[d.name] = {};
-  store.del[d.name][recKey(rec)] = 1; saveStore();
+  if (!store.del[d.key]) store.del[d.key] = {};
+  store.del[d.key][recKey(rec)] = 1; saveStore();
 }
 function msg(text, cls){
   const m = $('loadMsg');
   if (m) { m.textContent = text; m.className = 'msg ' + (cls || ''); }
+}
+
+/* ---------- повторы при сбоях сети ---------- */
+function delay(ms){ return new Promise(r => setTimeout(r, ms)); }
+const RETRYABLE = /HTTP 5\d\d|Failed to fetch|NetworkError|429/i;
+async function retry(fn, tries, pause, label){
+  let last;
+  for (let i = 1; i <= tries; i++){
+    try { return await fn(); }
+    catch(e){
+      last = e;
+      if (i === tries || !RETRYABLE.test(String(e.message || e))) break;
+      msg((label || 'Загрузка') + ': попытка ' + (i + 1) + ' из ' + tries + ' (' + e.message + ')', 'warn');
+      await delay(pause * i);
+    }
+  }
+  throw last;
 }
 
 /* ================= разбор данных ================= */
@@ -250,9 +267,28 @@ function setDevices(list, isDemo){
   demoMode = isDemo;
   devices = list;
   devices.forEach(d => {
-    d.settings = settingsFor(d.name);
-    if (!isDemo && store.del[d.name]) {
-      d.records = d.records.filter(r => !store.del[d.name][recKey(r)]);
+    d.key = d.name; /* имя из файла данных — постоянный ключ настроек */
+    d.settings = settingsFor(d.key);
+  });
+  /* разовый перенос настроек, сохранённых под ключом переименования
+     (старая версия хранила их под новым именем, которое после перезагрузки
+     больше не совпадает с именем из файла) */
+  if (!isDemo) {
+    const used = {};
+    devices.forEach(d => { used[d.key] = 1; });
+    const orphans = Object.keys(store.byName).filter(k => !used[k] && k !== 'Электросчётчик');
+    const missing = devices.filter(d => !store.byName[d.key]);
+    if (orphans.length === 1 && missing.length === 1) {
+      store.byName[missing[0].key] = store.byName[orphans[0]];
+      delete store.byName[orphans[0]];
+      missing[0].settings = settingsFor(missing[0].key);
+      saveStore();
+    }
+  }
+  devices.forEach(d => {
+    if (d.settings.devName) d.name = d.settings.devName;
+    if (!isDemo && store.del[d.key]) {
+      d.records = d.records.filter(r => !store.del[d.key][recKey(r)]);
     }
   });
 }
@@ -322,7 +358,7 @@ async function loadFromYadiskFolder(url){
 /* прямая ссылка на фото: путь внутри папки или полная публичная ссылка */
 function normPhotoName(s){
   try { s = decodeURIComponent(String(s || '')); } catch(e) {}
-  return String(s).trim().toLowerCase().replace(/^.*[\\\\/]/, '');
+  return String(s).trim().toLowerCase().replace(/^.*[\\/]/, '');
 }
 async function yadiskDownloadByPath(base, path){
   const dlApi = 'https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=' +
@@ -381,18 +417,18 @@ async function loadFromFiles(){
     let ok = false;
     try {
       /* основной путь: JSON-файлы из корня папки */
-      const arr = await loadFromYadiskRootJsons(url);
+      const arr = await retry(() => loadFromYadiskRootJsons(url), 3, 1500, 'Папка ' + (i + 1));
       arr.forEach(f => files.push({ text: f.text, source: url }));
       ok = true;
     } catch (e) {
       errors.push('папка ' + (i + 1) + ' (' + url + ') — ' + e.message);
       try {
-        const t = await loadFromYadiskFile(url);
+        const t = await retry(() => loadFromYadiskFile(url), 2, 1500, 'Папка ' + (i + 1) + ' (файл)');
         files.push({ text: t, source: url });
         ok = true;
       } catch (e1) {
         try {
-          const arr = await loadFromYadiskFolder(url);
+          const arr = await retry(() => loadFromYadiskFolder(url), 2, 1500, 'Папка ' + (i + 1) + ' (архив)');
           arr.forEach(f => files.push({ text: f.text, source: url }));
           ok = true;
         } catch (e2) {
@@ -413,10 +449,9 @@ async function loadFromFiles(){
   }
 
   if (!files.length) {
-    msg('Не удалось прочитать ни один файл показаний. ' +
-        (errors.length ? 'Ошибки: ' + errors.join('; ') + '. ' : '') +
-        'Проверьте публичные ссылки в DATA_URLS или положите файл показаний рядом со страницей.', 'err');
-    return;
+    throw new Error('Не удалось прочитать ни один файл показаний. ' +
+      (errors.length ? 'Ошибки: ' + errors.join('; ') + '. ' : '') +
+      'Проверьте публичные ссылки в DATA_URLS или положите файл показаний рядом со страницей.');
   }
 
   /* приборы объединяются по типу независимо от исполнителя:
@@ -577,7 +612,10 @@ function renderNav(){
     return b;
   };
   mk('🏠 Главная', viewHome, curView === 'home');
-  mk('⟳ Обновить данные', () => { msg('Обновление данных…'); loadFromFiles(); });
+  mk('⟳ Обновить данные', () => {
+    msg('Обновление данных…');
+    loadFromFiles().catch(e => msg('Не удалось обновить данные: ' + e.message + '. Показаны прежние данные.', 'err'));
+  });
   devices.forEach((d, i) => mk(shortName(d.name, 40), () => viewDevice(i), curView === i, d.name));
 }
 
@@ -616,7 +654,7 @@ function homeCard(d, i){
     '<div class="mini"><canvas id="mini' + i + '"></canvas></div>' +
     '<div class="hint">Открыть страницу прибора →</div>');
   const cvs = c.querySelector('canvas');
-  if (cvs && recs.length) {
+  if (cvs && recs.length && typeof Chart !== 'undefined') {
     const show = recs.slice(-12);
     const ch = new Chart(cvs, {
       type: 'line',
@@ -642,12 +680,15 @@ function viewDevice(i){
   buildDevicePage(devices[i], i);
   renderNav();
 }
+function chartHdrText(d){
+  return 'График показаний' + (d.settings.meter ? ' прибор № ' + d.settings.meter : '');
+}
 function deviceTpl(d, u){
   return '' +
   '<div class="layout">' +
     '<div class="left">' +
       '<div class="card">' +
-        '<h2>График показаний</h2>' +
+        '<h2 id="chartHdr">График показаний</h2>' +
         '<div class="stats">' +
           '<div class="stat"><div class="l">Последнее показание</div><div class="v" id="stLast">—</div></div>' +
           '<div class="stat"><div class="l">Средний расход / мес</div><div class="v" id="stAvg">—</div></div>' +
@@ -714,6 +755,7 @@ function buildDevicePage(d, idx){
   cur = d; curIdx = idx;
   const v = $('view');
   v.innerHTML = deviceTpl(d, esc(unitOf(d)));
+  $('chartHdr').textContent = chartHdrText(d);
   wireSections(v);
   wireSettings(d);
   wireArchive(d);
@@ -773,6 +815,7 @@ function renderTable(d){
 /* ---- график ---- */
 let chart;
 function renderChart(d){
+  if (typeof Chart === 'undefined') return;
   const recs = filtered(d), base = d.records;
   const labels = recs.map(r => {
     const dd = r.date.slice(8,10) + '.' + r.date.slice(5,7) + '.' + r.date.slice(2,4);
@@ -855,11 +898,10 @@ function wireSettings(d){
     e.preventDefault();
     const s = d.settings;
     const newUnit = ($('setUnit').value.trim() || unitOf(d));
-    if ($('setDevName').value.trim() && $('setDevName').value.trim() !== d.name) {
-      const nn = $('setDevName').value.trim();
-      if (store.byName[d.name]) { store.byName[nn] = store.byName[d.name]; delete store.byName[d.name]; }
-      if (store.del[d.name]) { store.del[nn] = store.del[d.name]; delete store.del[d.name]; }
+    const nn = $('setDevName').value.trim();
+    if (nn) {
       d.name = nn;
+      s.devName = (nn !== d.key) ? nn : '';
     }
     s.name = $('setName').value; s.acc = $('setAcc').value; s.meter = $('setMeter').value;
     s.unit = newUnit;
@@ -867,7 +909,7 @@ function wireSettings(d){
     s.norm = parseFloat($('setNorm').value) || 0;
     s.normTariff = $('setNormTariff').value === '' ? '' : (parseFloat($('setNormTariff').value) || 0);
     s.mail1 = $('setMail1').value.trim(); s.mail2 = $('setMail2').value.trim();
-    store.byName[d.name] = s; saveStore();
+    store.byName[d.key] = s; saveStore();
     msg('Настройки сохранены ' + new Date().toLocaleTimeString('ru-RU'), 'ok');
     viewDevice(curIdx);
   });
@@ -1117,7 +1159,23 @@ setDevices(parseJsonDevices(DEMO_TEXT), true);
 wirePhotoModal();
 renderNav();
 viewHome();
-loadFromFiles();
+(async () => {
+  msg('Загрузка данных с Яндекс Диска…');
+  for (let a = 1; a <= 4; a++) {
+    try {
+      await loadFromFiles();
+      return; /* успех — демо-данные уже перезаписаны */
+    } catch (e) {
+      if (a === 4) {
+        msg('Не удалось загрузить данные после 4 попыток: ' + e.message +
+            '. Показаны демо-данные — нажмите «⟳ Обновить данные».', 'err');
+        return;
+      }
+      msg('Диск ответил ошибкой (' + e.message + '), повтор через ' + (a * 2) + ' с…', 'warn');
+      await delay(a * 2000);
+    }
+  }
+})();
 </script>
 </body>
 </html>
