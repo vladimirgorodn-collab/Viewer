@@ -680,15 +680,12 @@ function viewDevice(i){
   buildDevicePage(devices[i], i);
   renderNav();
 }
-function chartHdrText(d){
-  return 'График показаний' + (d.settings.meter ? ' прибор № ' + d.settings.meter : '');
-}
 function deviceTpl(d, u){
   return '' +
   '<div class="layout">' +
     '<div class="left">' +
       '<div class="card">' +
-        '<h2 id="chartHdr">График показаний</h2>' +
+        '<h2 id="chartTitle">График показаний</h2>' +
         '<div class="stats">' +
           '<div class="stat"><div class="l">Последнее показание</div><div class="v" id="stLast">—</div></div>' +
           '<div class="stat"><div class="l">Средний расход / мес</div><div class="v" id="stAvg">—</div></div>' +
@@ -751,11 +748,16 @@ function deviceTpl(d, u){
     '</div>' +
   '</div>';
 }
+function chartTitleText(d){
+  const num = (d.settings.meter || '').trim();
+  return num ? 'График показаний прибор № ' + num : 'График показаний';
+}
 function buildDevicePage(d, idx){
   cur = d; curIdx = idx;
   const v = $('view');
   v.innerHTML = deviceTpl(d, esc(unitOf(d)));
-  $('chartHdr').textContent = chartHdrText(d);
+  const ct = v.querySelector('#chartTitle');
+  if (ct) ct.textContent = chartTitleText(d);
   wireSections(v);
   wireSettings(d);
   wireArchive(d);
@@ -910,6 +912,8 @@ function wireSettings(d){
     s.normTariff = $('setNormTariff').value === '' ? '' : (parseFloat($('setNormTariff').value) || 0);
     s.mail1 = $('setMail1').value.trim(); s.mail2 = $('setMail2').value.trim();
     store.byName[d.key] = s; saveStore();
+    const ct = document.getElementById('chartTitle');
+    if (ct) ct.textContent = chartTitleText(d);
     msg('Настройки сохранены ' + new Date().toLocaleTimeString('ru-RU'), 'ok');
     viewDevice(curIdx);
   });
